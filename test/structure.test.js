@@ -526,3 +526,21 @@ test('frontmatter values parse as strict YAML: no unquoted ": " in a plain value
     }
   }
 });
+
+test('clean-code skill (with SOLID) is used by builders and the reviewer', () => {
+  const s = read('skills/clean-code/SKILL.md');
+  for (const t of ['**build**', '**review**', '**standalone**', 'references/solid.md', 'inside `owns`']) assert.ok(s.includes(t), `clean-code: ${t}`);
+  for (const f of ['patterns.md', 'verification.md', 'source-notes.md', 'worked-example.md', 'solid.md']) {
+    assert.ok(fs.existsSync(path.join(ROOT, 'skills/clean-code/references', f)), `references/${f}`);
+  }
+  const solid = read('skills/clean-code/references/solid.md');
+  for (const p of ['Single responsibility', 'Open/closed', 'Liskov substitution', 'Interface segregation', 'Dependency inversion']) assert.ok(solid.includes(p), p);
+  const rt = read('skills/run-tasks/SKILL.md');
+  assert.ok(rt.includes('Clean code: <absolute path of <skill base dir>/../clean-code/SKILL.md>'), 'builder prompt carries the skill path');
+  assert.ok(rt.indexOf('c2. Clean code') > rt.indexOf('c. Tests first') && rt.indexOf('c2. Clean code') < rt.indexOf('d. Run the format'), 'clean-up after tests, before format and proof');
+  const b = read('agents/builder.md');
+  assert.ok(b.includes('c2. Clean code') && b.includes('Clean-code follow-ups:'), 'builder rule and report line');
+  assert.ok(read('agents/reviewer.md').includes('clean code and SOLID'), 'reviewer pass');
+  assert.ok(read('skills/pr-review/SKILL.md').includes('CLEAN_CODE'), 'pr-review passes the skill path');
+  assert.ok(read('skills/claude-md/templates/REVIEW.md').includes('**Clean code and SOLID.**'), 'REVIEW.md template pass');
+});

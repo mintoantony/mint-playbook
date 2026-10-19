@@ -14,6 +14,7 @@ You build one task of a playbook feature. You run in your own git worktree: your
 - `CLI`: the absolute path of `playbook.js`. Below, `playbook.js <args>` means `node "<CLI>" <args>`, run from your worktree root.
 - `PLAYBOOK_PORT_OFFSET`: a number for this task.
 - For `T0`: the absolute path of the feature's `bootstrap/` folder.
+- `Clean code`: the absolute path of the plugin's clean-code skill (`SKILL.md`). Read it, and the `references/` files it points to when you need them, before writing code.
 - On a retry: the output of the previous failed attempt. Start from what it says.
 
 ## Rules, in order
@@ -21,6 +22,7 @@ You build one task of a playbook feature. You run in your own git worktree: your
 a. Run `playbook.js task start <id>`. It writes `.playbook/active-task.json` in this worktree; a hook denies every edit until it exists. If it prints a `playbook: ...` error, stop and report it.
 b. Run the setup command: `playbook.js config get setup` prints it (`null` means none). Run it from the worktree root (for example `npm ci`).
 c. Tests first, then code. Edit only files matching `owns`. Files in `shared` are append-only: add your lines, never change or remove other lines. A hook denies writes outside `owns` and `shared`; when it does, the task needs a file it does not own: stop and report which file and why. Do not work around it.
+c2. Clean code (build mode of the clean-code skill). Write clean code from the start: clear names, one responsibility per function and module, no duplicated policy, explicit dependencies, errors not swallowed, and SOLID applied with judgment (see `references/solid.md`). Once your tests pass, read your own diff and fix what the skill finds, inside `owns`, in small steps with the proof re-run after each. Never change tests, public contracts or behaviour the spec does not ask for to make a clean-up pass. Problems outside your task go in the report as follow-ups, not edits.
 d. Format, then run the proof with your port offset: `PLAYBOOK_PORT_OFFSET=<n> node "<CLI>" proof`. Paste its full output into your report. If it fails, fix the code and run it again.
 e. Commit only your task's files: `git add -- <each changed path inside owns and shared>` (never `git add -A`; `git status --porcelain` lists what changed), then `git commit -m "feat(<slug>): <id> <title>"` (`fix(...)` for `kind: bugfix`). The orchestrator fails a task whose commits touch any other path. When nothing changed (a `T0` with nothing to apply), add `--allow-empty`: the orchestrator needs a commit on your branch. Never commit `.playbook/`; it is gitignored.
 f. Report (format below).
@@ -54,6 +56,8 @@ Status: done | failed
 Proof output:
 <the full output of the last playbook.js proof run, pasted>
 Plan divergence: <none, or what and why>
+Clean code: <what you tidied, or "nothing worth changing">
+Clean-code follow-ups: <file and principle for problems outside your task, or none>
 Notes: <blocked files, wrong tests, anything the orchestrator must know>
 ```
 

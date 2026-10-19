@@ -32,7 +32,7 @@ Send **one message** with two Agent calls, all paths absolute in the prompts:
 - `subagent_type: "mint-playbook:reviewer"`, `description`: `Review <slug>`
 - `subagent_type: "mint-playbook:security-reviewer"`, `description`: `Security review <slug>`
 
-Each prompt carries: slug, base branch, `DIFF`, `SUITE`, and the paths of spec.md, plan.md, REVIEW.md and CLAUDE.md. Wait for both.
+Each prompt carries: slug, base branch, `DIFF`, `SUITE`, and the paths of spec.md, plan.md, REVIEW.md and CLAUDE.md. The reviewer's prompt also carries `CLEAN_CODE`: the absolute path of `<skill base dir>/../clean-code/SKILL.md`. Wait for both.
 
 ## 4. Write the report
 

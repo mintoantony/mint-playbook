@@ -176,6 +176,7 @@ You are building task <id> of the playbook feature "<slug>". Your working direct
 CLI: <CLI>    (run it as node "<CLI>" <args> from your worktree root)
 PLAYBOOK_PORT_OFFSET: <n>
 Bootstrap folder (T0 only): <absolute path of docs/playbook/<slug>/bootstrap/, or "n/a">
+Clean code: <absolute path of <skill base dir>/../clean-code/SKILL.md>    (read it before you write code; use build mode)
 
 ## Task (from tasks.md)
 ```yaml
@@ -196,6 +197,7 @@ Bootstrap folder (T0 only): <absolute path of docs/playbook/<slug>/bootstrap/, o
 a. node "<CLI>" task start <id>
 b. Run the setup command (node "<CLI>" config get setup; null means none).
 c. Tests first, then code. Edit only files matching owns; append to shared files, never rewrite them. For kind: bugfix, commit the failing test first and lock it with node "<CLI>" task lock-tests <path>.
+c2. Clean code: write the code following the clean-code skill (build mode) and SOLID with judgment. Once the tests pass, read your own diff, fix what the skill finds inside owns in small steps (proof after each), and list problems outside your task as follow-ups.
 d. Run the format command (node "<CLI>" config get format) on the files you changed, then the proof: PLAYBOOK_PORT_OFFSET=<n> node "<CLI>" proof. Fix the code until it passes.
 e. Commit only the files you changed inside owns and shared: git add -- <those paths>, then git commit -m "feat(<slug>): <id> <title>" (add --allow-empty when nothing changed; there must be a commit). Never git add -A.
 f. Report your branch, worktree path, commit SHA and the pasted proof output, in your report format.

@@ -63,7 +63,7 @@ stopped. It reads the state, so a new session works too.
 | 2 | Spec: discovery of existing code, or a stack choice; R1..Rn, design, constraint → control table, areas of concern | `write-spec` | `spec.md` | `spec` |
 | 3 | Plan: files, order of work, risks, proof | `plan-mode` | `plan.md` | `plan` |
 | 4 | Split into independent tasks and draft bootstrap proposals | `split-tasks`, `claude-md` | `tasks.md`, `bootstrap/` | `tasks` |
-| 5 | Build in parallel waves: branch, test baseline, T0 applies the bootstrap, builders, merges, verifier | `run-tasks`, `feedback-loop` | code and tests on `playbook/<slug>` | none (stops only on questions or failures) |
+| 5 | Build in parallel waves: branch, test baseline, T0 applies the bootstrap, builders, merges, verifier | `run-tasks`, `feedback-loop`, `clean-code` | code and tests on `playbook/<slug>` | none (stops only on questions or failures) |
 | 6 | Review: reviewer and security-reviewer in parallel; Important findings become fix tasks | `pr-review` | `review-report.md` | `review` |
 | 7 | Release notes; after approval push and `gh pr create`, or leave the local branch | `release-gate` | `release-notes.md`, PR link | `release` |
 | 8 | Maintain: control bands or an incident open a new feature at the `intent` gate | `close-the-loop` | new feature folder | `intent` |
@@ -188,6 +188,7 @@ node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | co
 | `claude-md` | Bootstrap proposals; records the `setup`, `test`, `lint` and `format` commands. |
 | `run-tasks` | Parallel wave orchestrator: builders, serial merges against the baseline, verifier, retries. |
 | `feedback-loop` | The builder's discipline: one target command, a failing test first for bug fixes, proof pasted before "done". |
+| `clean-code` | Clean Code and SOLID with judgment. Builders write and tidy their task's code with it (inside `owns`, proof after each step); the reviewer runs a clean-code and SOLID pass on the feature diff. Adapted from the clean-code skill. |
 | `pr-review` | Review gate: diff and suite output go to reviewer and security-reviewer. |
 | `release-gate` | Release notes, the `release` gate, push and PR. Also covers the deploy hook templates. |
 | `close-the-loop` | Control bands (`bands.yaml` and a detector) and incidents start a new intent. |
