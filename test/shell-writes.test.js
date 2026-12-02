@@ -90,6 +90,8 @@ test('review round 1: option values, arithmetic, perl -M, subshells, popd and mo
   assert.deepStrictEqual(t('(cd app && make > build.log)'), ['build.log']);
   assert.deepStrictEqual(writeTargets('(cd app && make > build.log)')[0].cwd, 'app');
   assert.deepStrictEqual(t('echo "$(date)" > stamp; x=$(pwd)'), ['stamp']);
+  assert.deepStrictEqual(t('echo $(( n > 0 )) > count'), ['count']);
+  assert.deepStrictEqual(t('rm -f $(git ls-files -o --exclude-standard) old.txt'), ['$(git ls-files -o --exclude-standard)', 'old.txt']);
   assert.deepStrictEqual(writeTargets('pushd sub; popd; echo x > b.txt'), [{ path: 'b.txt', cwd: '' }]);
   assert.deepStrictEqual(t('cp -t .playbook/ evil.json'), ['.playbook/']);
   assert.deepStrictEqual(t('find .playbook -name "*.json" -delete'), ['.playbook']);
