@@ -1,6 +1,6 @@
 # Plan: reach AI maturity Level 3 (AI Delegated)
 
-Date: 2026-12-02 · Status: Reviewed · Tracking issue: (filled in when the issues are created)
+Date: 2026-12-02 · Status: Reviewed · Tracking issue: #23
 
 ## Why
 
@@ -53,7 +53,7 @@ Each item goes through the playbook itself (intent → spec → plan → tasks �
 
 ### Phase 1: foundation (safe autonomy)
 
-**L3-1 Risk classification from the diff.**
+**L3-1 (#8) Risk classification from the diff.**
 Each feature has a `risk` tier (L0–L3) and a `kind` (`feature`, `bugfix`, `maintenance`). The floor tier is computed
 by the CLI from policy path rules over the **actual diff** (`git diff <base>...HEAD`). It is recomputed at the review
 gate and again before merge. A built-in, non-overridable rule puts any diff that touches the controls
@@ -62,13 +62,13 @@ at L2 or above with no auto-merge. The intent-analyst may propose a higher tier,
 into a higher tier than the one approved parks the item for a person. The tier is stored by the CLI in `.playbook/`
 state (always-deny for the agent), not in `intent.md`.
 
-**L3-2 Policy file and engine.**
+**L3-2 (#9) Policy file and engine.**
 A committed `playbook-policy.yaml` maps each tier to the gates a person must approve, the gates a policy may approve,
 and whether auto-merge is allowed. With no file, every gate is human. The file is a protected path (always-deny for
 agents), and a diff that changes it is L2+ (L3-1). `playbook.js policy check` validates the file and prints what each
 tier allows. A policy can never let `release` be approved by policy when a deploy MCP server is configured.
 
-**L3-3 Policy approvals.**
+**L3-3 (#10) Policy approvals.**
 A new CLI verb `playbook.js approve-by-policy <gate>`, called only by the runner. It approves a gate only when the
 policy allows it for the feature's computed tier **and** the doc-reviewer's verdict shows no open Critical or
 Important finding. The runner captures that verdict from the reviewer's own output, with the document hash, and writes
@@ -77,7 +77,7 @@ records `by: 'policy:<file>@<commit>'`. H1 is extended to deny `approve-by-polic
 `approve` today. H7 (`decideRelease`) is changed to require a `by: 'human'` approval of the `release` gate for any
 production release.
 
-**L3-4 Durable, anchored evidence ledger.**
+**L3-4 (#11) Durable, anchored evidence ledger.**
 An append-only, hash-chained ledger per feature, written only by the CLI and the runner to an always-deny path, and
 exported read-only to `docs/playbook/<slug>/evidence.jsonl` at release. One record per gate request, approval (with
 decider and document hash), rejection, tier computation, proof run (command, exit code, output hash), review finding,
@@ -85,18 +85,18 @@ merge and release. The runner anchors the chain head outside the agent's reach b
 from outside the sandbox. `playbook.js evidence verify` checks the chain against that anchor and fails when a
 transition has no record.
 
-**L3-5 Headless mode: fail closed and kill switch.**
+**L3-5 (#12) Headless mode: fail closed and kill switch.**
 The runner sets a headless marker the agent cannot clear (an environment variable for the `claude -p` process, plus
 the runner's own record in `.playbook/`). In headless mode, hooks that fail open interactively fail closed. Any hook
 or permission result of `ask` parks the item instead of hanging. A kill-switch file `.playbook/STOP` halts every
 runner at its next step.
 
-**L3-6 Bash write guard.**
+**L3-6 (#13) Bash write guard.**
 A best-effort PreToolUse check on Bash and PowerShell that denies redirects and file-writing commands (`>`, `tee`,
 `cp`, `mv`, `sed -i`, `Set-Content` and similar) that target paths outside the task's `owns` and `shared`, or any
 always-deny path. It is documented as best effort; the sandbox (L3-7) is the boundary.
 
-**L3-7 Headless preconditions: sandbox and cost cap.**
+**L3-7 (#14) Headless preconditions: sandbox and cost cap.**
 `playbook.js run` refuses to start unless a sandbox is on (Claude Code sandbox settings or a container, detected and
 recorded) and a per-run and per-stage cost cap is set. The sandbox rules must deny the agent's writes, through any
 tool including Bash, to `.playbook/**`, the policy file and every other always-deny path. "Always-deny" in this plan
@@ -105,7 +105,7 @@ every run, and refuses to run if they are not. The README's managed-settings exa
 
 ### Phase 2: autonomy
 
-**L3-8 Headless runner.**
+**L3-8 (#15) Headless runner.**
 `playbook.js run [--once|--loop] [--max-cost <usd>]` drives the state machine with `claude -p`, one fresh session per
 stage. This also removes the long-session cost in the README's known limitations. At a gate the policy approves, it
 calls `approve-by-policy` and continues. At a gate that needs a person, or when an agent has a question only a person
@@ -113,14 +113,14 @@ can answer, it parks the feature (`needs-human`, question in `docs/playbook/<slu
 when one is set) and moves to the next item. It fixes the known "headless approval" limitation. A person answers with
 the existing approve, reject and reopen commands, and the next run resumes.
 
-**L3-9 Label queue and atomic claim.**
+**L3-9 (#16) Label queue and atomic claim.**
 Work enters through #4's "start from an issue" entry point. This item adds a queue: issues labelled `agent-ready`,
 or `docs/playbook/queue.md` when no tracker is set. A run claims an item atomically (assignee plus `in-progress` label,
 re-read to detect a lost race; a lock file locally) so two runners never take the same one. A triage step proposes
 kind and tier (which may only raise L3-1's floor). When the item is unclear, it comments the question and labels it
 `needs-human` instead of guessing.
 
-**L3-10 Bug fast lane.** (Needs #2.)
+**L3-10 (#17) Bug fast lane.** (Needs #2.)
 For `kind: bugfix`: triage → reproduce as a failing test with a recorded red proof (#2's `proof --red`), locked by H3
 → fix → green proof → verifier → review → PR. The intent, spec and plan collapse into one `bug.md` (symptom,
 reproduction, root cause, fix, risk) with one gate, which the policy may approve for L0–L1. A bug the run cannot
@@ -128,7 +128,7 @@ reproduce is parked with what it tried.
 
 ### Phase 3: the asynchronous loop
 
-**L3-11 PR loop and policy auto-merge.** (Needs #3, #4.)
+**L3-11 (#18) PR loop and policy auto-merge.** (Needs #3, #4.)
 After the PR opens, the runner keeps the item until it is merged or parked. #4 proposes fix tasks from CI failures and
 review comments; this item adds the policy rule that accepts those proposals without a person for L0–L1. Only comments
 from repository collaborators count, since other comments are untrusted input. Auto-merge uses #3's merge strategy and
@@ -139,14 +139,14 @@ Branch protection stance: required human reviews stay. Auto-merge applies only t
 review. The runner posts a `playbook/policy` required status check from outside the agent sandbox, so the tier is
 enforced by GitHub as well as the CLI. Agents never approve pull requests.
 
-**L3-12 Background scheduling (GitHub Actions).**
+**L3-12 (#19) Background scheduling (GitHub Actions).**
 A workflow template `playbook-runner.yml` that runs `playbook.js run --once` on a schedule and when an issue gets
 `agent-ready`, using the Claude Code GitHub Action, with the L3-7 sandbox and cost cap. The Claude step gets
 read-only repository credentials. Posting the evidence anchor comment and the `playbook/policy` status, pushing, and
 enabling auto-merge happen in separate job steps that do not run Claude and hold the write token. The template itself
 is a control path (L3-1).
 
-**L3-13 Maintenance work items.**
+**L3-13 (#20) Maintenance work items.**
 `close-the-loop` band findings and an opt-in dependency check (`npm outdated`, `npm audit` or the project's equivalent)
 file queue items of `kind: maintenance` instead of opening an intent in the user's session. The policy tiers them
 like any other item. A patch-level bump can flow end to end, and a 3-sigma production finding still reaches a person.
@@ -154,7 +154,7 @@ Keep it consistent with #5's band-finding link.
 
 ### Phase 4: proof
 
-**L3-14 Baseline and delivery metrics.**
+**L3-14 (#21) Baseline and delivery metrics.**
 First, record a baseline on a real project before Level 3 features are switched on: lead time per item and human
 touches per item, from git and tracker history. Then `playbook.js metrics [--since <date>] [--json]` reports, from the
 ledgers and GitHub merge events:
@@ -169,7 +169,7 @@ ledgers and GitHub merge events:
 
 The output is a Markdown report plus JSON, so a team can feed its maturity assessment.
 
-**L3-15 Level 3 acceptance drill.**
+**L3-15 (#22) Level 3 acceptance drill.**
 A fixture repository with seeded issues: one bug, one small L0 feature, one maintenance bump, one ambiguous request,
 one L2 change, and one change that edits a CI workflow. One headless run must:
 
