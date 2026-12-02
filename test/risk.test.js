@@ -227,6 +227,15 @@ test('a branch that disappears after it was seen is an error, not an empty diff'
   assert.match(c.err, /branch playbook\/x is missing/);
 }));
 
+test('a review request with no feature branch is refused', () => withRepo((r) => {
+  run(r.d, 'init', 'x', '--title', 'X');
+  for (const g of ['intent', 'spec', 'plan', 'tasks']) pass(r.d, g);
+  doc(r.d, 'review');
+  const q = run(r.d, 'request', 'review');
+  assert.strictEqual(q.code, 1);
+  assert.match(q.err, /branch playbook\/x is missing/);
+}));
+
 test('renames, deletions and unusual names of control files still count', () => withRepo((r) => {
   run(r.d, 'init', 'x', '--title', 'X');
   fs.mkdirSync(path.join(r.d, '.github', 'workflows'), { recursive: true });
