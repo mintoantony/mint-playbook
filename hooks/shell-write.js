@@ -18,6 +18,12 @@ const safeJson = (file, fallback) => {
 };
 const sameDir = (a, b) => paths.rel(a, b) === '';
 const mentionsPlaybook = (text) => /(^|[\s/"'=\\])\.playbook([\\/"'\s]|$)/i.test(text);
+// ~ to the home folder; on Windows, Git Bash's /d/repo to D:/repo.
+const native = (p) => {
+  let s = String(p).replace(/^~(?=$|[\\/])/, os.homedir());
+  if (process.platform === 'win32') s = s.replace(/^\/([A-Za-z])(?=\/|$)/, (m, d) => `${d.toUpperCase()}:`);
+  return s;
+};
 const inGitDir = (r) => typeof r === 'string' && (r === '.git' || r.toLowerCase().startsWith('.git/'));
 
 function handler(input) {
@@ -41,12 +47,11 @@ function handler(input) {
 
   for (const t of targets) {
     // A variable or substitution cannot be resolved here; only a mention of .playbook is denied.
-    if (/[$`]/.test(t.path)) {
+    if (/[$`]/.test(t.path + t.cwd)) {
       if (mentionsPlaybook(command)) return hookio.deny(EVENT, `shell write to ${t.path} in a command that names .playbook; playbook state is changed only through playbook.js`);
       continue;
     }
-    const p = t.path.replace(/^~(?=$|[\\/])/, os.homedir());
-    const abs = path.resolve(path.resolve(cwd, t.cwd || '.'), p);
+    const abs = path.resolve(path.resolve(cwd, native(t.cwd || '.')), native(t.path));
     const relMain = paths.rel(abs, mainRoot);
     const relWt = paths.rel(abs, wtRoot);
     if (relMain === null && relWt === null) continue; // outside the repository

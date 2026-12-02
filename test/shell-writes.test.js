@@ -66,6 +66,40 @@ test('PowerShell cmdlets and aliases', () => {
   assert.deepStrictEqual(ps('echo "a > b"'), []);
 });
 
+test('review round 1: Windows paths, here-strings, common parameters', () => {
+  // Bash keeps a backslash inside double quotes unless it escapes $ ` " \ or a newline.
+  assert.deepStrictEqual(t('echo x > "D:\\repo\\.playbook\\state.json"'), ['D:\\repo\\.playbook\\state.json']);
+  assert.deepStrictEqual(t('echo x > "a\\"b"'), ['a"b']);
+  const ps = (c) => t(c, 'powershell');
+  assert.deepStrictEqual(ps("git commit -m @'\nDon't copy; cp is gone\n'@"), []);
+  assert.deepStrictEqual(ps('git commit -m @"\nsay "hi" > there\n"@\nAdd-Content log.txt x'), ['log.txt']);
+  assert.deepStrictEqual(ps('Remove-Item -Recurse -Force -ErrorAction SilentlyContinue build'), ['build']);
+  assert.deepStrictEqual(ps('New-Item -ItemType File -Force -ea SilentlyContinue src/x.txt'), ['src/x.txt']);
+  assert.deepStrictEqual(ps('New-Item -ItemType Directory -Force src/x'), []);
+  assert.deepStrictEqual(ps('Add-Content -Path:src/a.js -Value x'), ['src/a.js']);
+  assert.deepStrictEqual(ps("[IO.File]::WriteAllText('.playbook/state.json','{}')"), ['.playbook/state.json']);
+  assert.deepStrictEqual(ps("[System.IO.File]::AppendAllText(\"log.txt\", 'x')"), ['log.txt']);
+});
+
+test('review round 1: option values, arithmetic, perl -M, subshells, popd and more', () => {
+  assert.deepStrictEqual(t('truncate -s 0 app.log'), ['app.log']);
+  assert.deepStrictEqual(t("touch -d '2020-01-01' f"), ['f']);
+  assert.deepStrictEqual(t('if (( n > 0 )); then echo ok; fi'), []);
+  assert.deepStrictEqual(t("perl -MList::Util -ne 'print' src/x.js"), []);
+  assert.deepStrictEqual(t("perl -i -pe 's/a/b/' f"), ['f']);
+  assert.deepStrictEqual(t('(cd app && make > build.log)'), ['build.log']);
+  assert.deepStrictEqual(writeTargets('(cd app && make > build.log)')[0].cwd, 'app');
+  assert.deepStrictEqual(t('echo "$(date)" > stamp; x=$(pwd)'), ['stamp']);
+  assert.deepStrictEqual(writeTargets('pushd sub; popd; echo x > b.txt'), [{ path: 'b.txt', cwd: '' }]);
+  assert.deepStrictEqual(t('cp -t .playbook/ evil.json'), ['.playbook/']);
+  assert.deepStrictEqual(t('find .playbook -name "*.json" -delete'), ['.playbook']);
+  assert.deepStrictEqual(t('find -delete'), ['.']);
+  assert.deepStrictEqual(t('echo y >& src/b.js'), ['src/b.js']);
+  // << ends only on an exact delimiter line; <<- strips leading tabs.
+  assert.deepStrictEqual(t('cat <<EOF > a\n  EOF\nrm -rf src\nEOF\n'), ['a']);
+  assert.deepStrictEqual(t('cat <<-EOF\n\tEOF\ntouch b\n'), ['b']);
+});
+
 // ---- hook ----
 
 const root = path.join(__dirname, '..');
@@ -134,6 +168,39 @@ test('a builder may write only its own files from the shell', () => withRepo(tas
 test('PowerShell writes are checked the same way', () => withRepo(null, (d) => {
   const o = hook({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', cwd: d, tool_input: { command: 'Set-Content -Path .playbook\\state.json -Value "{}"' } });
   assert.strictEqual(o.permissionDecision, 'deny');
+}));
+
+test('a locked test cannot be changed through the shell', () => withRepo(tasksApproved, (d) => {
+  const wt = path.join(path.dirname(d), path.basename(d) + '-wt');
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_COMMITTER_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_EMAIL: 't@t' };
+  execFileSync('git', ['-C', d, 'commit', '-q', '--allow-empty', '-m', 'i'], { env });
+  execFileSync('git', ['-C', d, 'worktree', 'add', '-q', wt]);
+  try {
+    fs.mkdirSync(path.join(wt, '.playbook'), { recursive: true });
+    fs.writeFileSync(path.join(wt, '.playbook', 'active-task.json'), JSON.stringify({
+      id: 'T1', kind: 'bugfix', owns: ['src/a.js', 'test/a.test.js'], shared: [], lockedTests: ['test/a.test.js'],
+    }));
+    const o = hook(bash(wt, "sed -i 's/expect(1)/expect(2)/' test/a.test.js", { agent_id: 'a1' }));
+    assert.strictEqual(o.permissionDecision, 'deny');
+    assert.match(o.permissionDecisionReason, /fix the code, not the test/);
+  } finally { fs.rmSync(wt, { recursive: true, force: true }); }
+}));
+
+test('unresolvable targets pass unless the command names .playbook', () => withRepo(null, (d) => {
+  assert.strictEqual(hook(bash(d, 'echo x > "$TMPDIR/out.txt"')), null);
+  assert.strictEqual(hook(bash(d, 'cd "$(mktemp -d)" && echo x > out.txt')), null);
+  const o = hook(bash(d, 'F=.playbook/state.json; echo x > $F'));
+  assert.strictEqual(o.permissionDecision, 'deny');
+}));
+
+test('Windows paths: Git Bash /d/... and quoted backslash paths reach the same rules', { skip: process.platform !== 'win32' }, () => withRepo(null, (d) => {
+  const gitBash = '/' + d[0].toLowerCase() + d.slice(2).replace(/\\/g, '/');
+  let o = hook(bash(d, `echo x > ${gitBash}/.playbook/state.json`));
+  assert.strictEqual(o && o.permissionDecision, 'deny');
+  o = hook(bash(d, `cd ${gitBash} && echo x > .playbook/state.json`));
+  assert.strictEqual(o && o.permissionDecision, 'deny');
+  o = hook(bash(d, `echo x > "${d}\\.playbook\\state.json"`));
+  assert.strictEqual(o && o.permissionDecision, 'deny');
 }));
 
 test('no playbook state: the hook does nothing', () => {
