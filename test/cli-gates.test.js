@@ -169,6 +169,7 @@ const setState = (d, mutate) => {
 
 test('rejected review: build while fix tasks remain, then rework; rejected release: rework', () => withRepo((d) => {
   run(d, 'init', 'login', '--title', 'L');
+  execFileSync('git', ['branch', 'playbook/login'], { cwd: d }); // a real build creates it
   setState(d, (st) => {
     const f = st.features.login;
     for (const g of ['intent', 'spec', 'plan', 'tasks']) f.gates[g].status = 'approved';

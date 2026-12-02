@@ -175,12 +175,107 @@ test('risk compute reads the feature branch diff against its base', () => withRe
   assert.ok(f.risk.computedAt);
 }));
 
-test('risk compute fails when the feature branch has no recorded base', () => withRepo((r) => {
+// Features created before startSha existed fall back to the git config base.
+function dropStartSha(d) {
+  const file = path.join(d, '.playbook', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete st.features.x.startSha;
+  fs.writeFileSync(file, JSON.stringify(st));
+}
+
+test('a new feature records the commit it starts from', () => withRepo((r) => {
   run(r.d, 'init', 'x', '--title', 'X');
-  r.g('switch', '-q', '-c', 'playbook/x');
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: r.d }).toString().trim();
+  assert.strictEqual(stateOf(r.d).features.x.startSha, head);
+  run(r.d, 'feature', 'new', 'y', '--title', 'Y');
+  assert.strictEqual(stateOf(r.d).features.y.startSha, head);
+}));
+
+test('pointing the git config base at the branch itself does not empty the diff', () => withRepo((r) => {
+  run(r.d, 'init', 'x', '--title', 'X');
+  branchWith(r, ['.github/workflows/ci.yml']);
+  r.g('config', 'branch.playbook/x.playbookBase', 'playbook/x');
   const c = run(r.d, 'risk', 'compute');
+  assert.strictEqual(c.code, 0, c.err);
+  assert.strictEqual(stateOf(r.d).features.x.risk.floor, 'L2');
+}));
+
+test('older features: no base fails, and a base at or ahead of the branch is refused', () => withRepo((r) => {
+  run(r.d, 'init', 'x', '--title', 'X');
+  dropStartSha(r.d);
+  r.g('switch', '-q', '-c', 'playbook/x');
+  let c = run(r.d, 'risk', 'compute');
   assert.strictEqual(c.code, 1);
   assert.match(c.err, /no base branch recorded for playbook\/x/);
+  r.g('config', 'branch.playbook/x.playbookBase', 'playbook/x');
+  c = run(r.d, 'risk', 'compute');
+  assert.strictEqual(c.code, 1);
+  assert.match(c.err, /is playbook\/x itself or ahead of it/);
+  r.g('config', 'branch.playbook/x.playbookBase', 'main');
+  branchWith(r, ['CODEOWNERS']);
+  assert.strictEqual(run(r.d, 'risk', 'compute').code, 0);
+  assert.strictEqual(stateOf(r.d).features.x.risk.floor, 'L2');
+}));
+
+test('a branch that disappears after it was seen is an error, not an empty diff', () => withRepo((r) => {
+  run(r.d, 'init', 'x', '--title', 'X');
+  branchWith(r, ['src/a.js']);
+  assert.strictEqual(run(r.d, 'risk', 'compute').code, 0);
+  r.g('branch', '-m', 'playbook/x', 'other');
+  const c = run(r.d, 'risk', 'compute');
+  assert.strictEqual(c.code, 1);
+  assert.match(c.err, /branch playbook\/x is missing/);
+}));
+
+test('renames, deletions and unusual names of control files still count', () => withRepo((r) => {
+  run(r.d, 'init', 'x', '--title', 'X');
+  fs.mkdirSync(path.join(r.d, '.github', 'workflows'), { recursive: true });
+  fs.writeFileSync(path.join(r.d, '.github', 'workflows', 'ci.yml'), 'a\n');
+  fs.mkdirSync(path.join(r.d, 'my docs', 'ünï'), { recursive: true });
+  fs.writeFileSync(path.join(r.d, 'my docs', 'ünï', 'CLAUDE.md'), 'a\n');
+  r.g('add', '-A');
+  r.g('commit', '-q', '-m', 'base files');
+  run(r.d, 'feature', 'new', 'z', '--title', 'Z');
+  r.g('config', 'branch.playbook/z.playbookBase', 'main');
+  r.g('switch', '-q', '-c', 'playbook/z');
+  r.g('mv', '.github/workflows/ci.yml', 'ci-old.yml');
+  r.g('commit', '-q', '-m', 'move');
+  let c = run(r.d, 'risk', 'compute', '--feature', 'z');
+  assert.match(c.out, /\.github\/workflows\/ci\.yml is a control path/);
+  r.g('switch', '-q', 'main');
+  run(r.d, 'feature', 'new', 'w', '--title', 'W');
+  r.g('switch', '-q', '-c', 'playbook/w');
+  r.g('rm', '-q', 'my docs/ünï/CLAUDE.md');
+  r.g('commit', '-q', '-m', 'delete');
+  c = run(r.d, 'risk', 'compute', '--feature', 'w');
+  assert.match(c.out, /my docs\/ünï\/CLAUDE\.md is a control path/);
+}));
+
+test('a commit between request and approve makes approve refuse', () => withRepo((r) => {
+  run(r.d, 'init', 'x', '--title', 'X');
+  for (const g of ['intent', 'spec', 'plan', 'tasks']) pass(r.d, g);
+  branchWith(r, ['src/a.js']);
+  doc(r.d, 'review');
+  assert.strictEqual(run(r.d, 'request', 'review').code, 0);
+  branchWith(r, ['.claude/settings.json']);
+  const a = run(r.d, 'approve', 'review');
+  assert.strictEqual(a.code, 1);
+  assert.match(a.err, /risk rose from L0 to L2 since review was requested; run request review again/);
+  assert.strictEqual(stateOf(r.d).features.x.gates.review.status, 'awaiting-approval');
+  assert.strictEqual(run(r.d, 'request', 'review').code, 0);
+  assert.strictEqual(run(r.d, 'approve', 'review').code, 0);
+  assert.strictEqual(stateOf(r.d).features.x.approvals.at(-1).tier, 'L2');
+}));
+
+test('raising the tier after an approval flags it, and next shows the flag', () => withRepo((r) => {
+  run(r.d, 'init', 'x', '--title', 'X');
+  pass(r.d, 'intent');
+  assert.strictEqual(run(r.d, 'risk', 'propose', 'L3').code, 0);
+  assert.match(stateOf(r.d).features.x.risk.needsHuman, /risk rose from L0 to L3 after approval: proposed L3/);
+  assert.strictEqual(run(r.d, 'risk', 'check').code, 3);
+  const n = JSON.parse(run(r.d, 'next', '--json').out);
+  assert.match(n.needsHuman, /risk rose from L0 to L3/);
+  assert.match(run(r.d, 'status').out, /^risk: L3 \(needs a person: /m);
 }));
 
 test('approvals record the tier; a later rise is flagged at request and by risk check', () => withRepo((r) => {

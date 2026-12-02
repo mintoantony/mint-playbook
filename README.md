@@ -93,9 +93,14 @@ Gate statuses are `pending`, `awaiting-approval`, `approved`, `rejected` and `st
 - The intent step proposes the kind and, when needed, a higher tier with
   `playbook.js risk propose [<tier>] --kind <kind>`. The kind is fixed once the `intent` gate is
   approved.
-- The floor tier is computed from the feature branch's real diff against its base
-  (`git diff <playbookBase>...playbook/<slug>`). It is recomputed when the `review` and `release`
-  gates are requested, and by `playbook.js risk compute` or `risk check` at any time.
+- The floor tier is computed from the feature branch's real diff against the commit the feature
+  started from (`startSha`, recorded in the state by `init` and `feature new`). Features created
+  before that fall back to `branch.playbook/<slug>.playbookBase`, and a base that is the branch
+  itself or ahead of it is refused. Once the branch has been seen, or a task is done, a missing
+  branch is an error.
+- The tier is recomputed when the `review` and `release` gates are requested and again when they
+  are approved: if it rose in between, the approval is refused until the gate is requested again.
+  `playbook.js risk compute` or `risk check` recompute it at any time.
 - A diff that touches a **control path** is at least `L2` and is marked never to auto-merge.
   Control paths are CI workflows, hooks, `.claude/`, any `CLAUDE.md`, `.mcp.json`, `CODEOWNERS`,
   `playbook-policy.yaml`, `release/approved-changes.json` and test or lint configuration. The full
