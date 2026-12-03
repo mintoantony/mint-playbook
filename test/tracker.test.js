@@ -153,3 +153,59 @@ test('tasks are synced once each, under the epic', () => {
     assert.deepStrictEqual(Object.keys(tr.readMap(s.d).features.x.items), ['epic', 'task:T1', 'task:T2', 'task:T3']);
   } finally { s.done(); }
 });
+
+test('review fixes: items wait for their epic; a key that fails to record is recovered, not recreated', () => {
+  const s = setup();
+  try {
+    s.cli(undefined, 'init', 'x', '--title', 'Import');
+    s.write('spec.md', SPEC);
+    const a = fake({ createEpic: 1 });
+    s.cli(a, 'tracker', 'sync');
+    assert.deepStrictEqual(a.calls.map((c) => c[0]), ['createEpic'], 'no item is created without its epic');
+    s.cli(a, 'tracker', 'sync');
+    assert.deepStrictEqual(a.calls.filter((c) => c[0] === 'createItem').map((c) => c[1].parent), ['E-1', 'E-1']);
+    assert.strictEqual(a.calls.filter((c) => c[0] === 'link').length, 2);
+
+    // The map file becomes unwritable right after the remote item exists.
+    const s2 = setup();
+    try {
+      s2.cli(undefined, 'init', 'x', '--title', 'Import');
+      s2.write('spec.md', SPEC);
+      const b = fake();
+      const create = b.createItem;
+      b.createItem = (d) => {
+        const r = create(d);
+        const map = tr.mapFile(s2.d);
+        if (fs.statSync(map).isFile()) { fs.rmSync(map); fs.mkdirSync(map); }
+        return r;
+      };
+      const r = s2.cli(b, 'tracker', 'sync');
+      assert.match(r.err, /kept for the next sync/);
+      fs.rmSync(tr.mapFile(s2.d), { recursive: true });
+      fs.writeFileSync(tr.mapFile(s2.d), JSON.stringify({ features: { x: { items: { epic: { key: 'E-1', url: null } } } }, pending: [] }));
+      s2.cli(b, 'tracker', 'sync');
+      assert.strictEqual(b.calls.filter((c) => c[0] === 'createItem').length, 2, 'recovered keys are not created again');
+      assert.deepStrictEqual(Object.keys(tr.readMap(s2.d).features.x.items).sort(), ['R1', 'R2', 'epic']);
+    } finally { s2.done(); }
+  } finally { s.done(); }
+});
+
+test('review fixes: promises fail loudly; credentials never go into config; the relay refuses tracker', () => {
+  const s = setup();
+  try {
+    s.cli(undefined, 'init', 'x', '--title', 'Import');
+    const a = fake();
+    a.createEpic = () => Promise.resolve({ key: 'E-9' });
+    assert.match(s.cli(a, 'tracker', 'sync').err, /adapters must be synchronous/);
+    for (const k of ['tracker.token', 'tracker.apiKey', 'tracker.api_key', 'tracker.password', 'tracker.clientSecret']) {
+      assert.strictEqual(s.cli(undefined, 'config', 'set', k, 'x').code, 1, k);
+    }
+    assert.strictEqual(s.cli(undefined, 'config', 'set', 'tracker.projectKey', 'HAP').code, 0);
+    assert.ok(require('../lib/relay').refusal(['tracker', 'sync']));
+    // A corrupt map never fails a saved transition.
+    fs.writeFileSync(tr.mapFile(s.d), '{ nope');
+    s.write('intent.md', 'why');
+    const r = s.cli(fake(), 'request', 'intent');
+    assert.strictEqual(r.code, 0, r.err);
+  } finally { s.done(); }
+});
