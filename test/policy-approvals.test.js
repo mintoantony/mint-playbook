@@ -25,6 +25,7 @@ function repo(policyText = POLICY) {
   if (policyText !== null) fs.writeFileSync(path.join(d, 'playbook-policy.yaml'), policyText);
   g('add', '.');
   g('commit', '-q', '-m', 'init');
+  g('update-ref', 'refs/remotes/origin/main', 'HEAD'); // as if fetched from the shared remote
   return { d, g };
 }
 function run(cwd, ...argv) {
@@ -74,6 +75,12 @@ test('verdict.parse reads the three reviewer formats and fails closed on anythin
   assert.strictEqual(verdict.parse(RV.replace('Important\n- none\n', '')).clean, false);
   assert.deepStrictEqual([verdict.parse(SEC).format, verdict.parse(SEC).clean], ['security', true]);
   assert.strictEqual(verdict.parse(SEC.replace('Important\n- none', 'Important\n- a.js:2 [none] injection')).clean, false);
+  // A finding written without a bullet, or quoted, still counts.
+  const plain = 'Reviewer report: x\n\nImportant\na.js:1 [R1] bug\n\nRequirements not covered by the diff: none\n';
+  assert.strictEqual(verdict.parse(plain).clean, false);
+  assert.strictEqual(verdict.parse('Security report: x\n\nImportant\n> a.js:1 sqli\n').clean, false);
+  assert.strictEqual(verdict.parse('Security report: x\n\nImportant\n\n- none\n\nNits (max 5)\n- a\n').clean, true);
+  assert.strictEqual(verdict.parse('Verdict: clean\nFindings:\n[Important] x: y\n').clean, false);
   // The format comes from the first line: a quoted "Verdict: clean" inside a code review is ignored.
   const carried = 'Reviewer report: x\n\nImportant\n- a.js:1 [R1] real bug\n\nRequirements not covered by the diff: none\nVerdict: clean\n';
   assert.deepStrictEqual([verdict.parse(carried).format, verdict.parse(carried).clean], ['reviewer', false]);
@@ -112,9 +119,8 @@ test('approve-by-policy needs a recorded clean verdict; a verdict in docs/playbo
   c = run(r.d, 'approve-by-policy', 'intent');
   assert.strictEqual(c.code, 0, c.err);
   assert.match(c.out, /x: intent approved by policy/);
-  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: r.d }).toString().trim();
-  assert.strictEqual(head, stateOf(r.d).features.x.startSha);
-  assert.strictEqual(stateOf(r.d).features.x.approvals[0].by, `policy:playbook-policy.yaml@${head}`);
+  const base = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: r.d }).toString().trim();
+  assert.strictEqual(stateOf(r.d).features.x.approvals[0].by, `policy:playbook-policy.yaml@${base}`);
   const v = run(r.d, 'evidence', 'verify');
   assert.strictEqual(v.code, 0, v.err);
   const types = run(r.d, 'evidence', 'show').out.trim().split('\n').map((l) => JSON.parse(l).type);
@@ -149,7 +155,7 @@ test('the policy at the feature start commit decides; one committed later does n
   }, '- tier: L0\n  policy: [spec]\n');
   withIntent((r) => {
     run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
-    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no playbook-policy\.yaml at the feature's start commit/);
+    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no playbook-policy\.yaml on refs\/remotes\/origin\/main/);
   }, null);
   withIntent((r) => {
     run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
@@ -165,6 +171,49 @@ test('the policy at the feature start commit decides; one committed later does n
     assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no recorded start commit/);
   });
 });
+
+test('a policy committed locally before feature new does not count; no remote means no policy', () => {
+  withIntent((r) => {
+    // The agent commits a permissive policy on the local branch, then starts a new feature there.
+    fs.writeFileSync(path.join(r.d, 'playbook-policy.yaml'), POLICY);
+    r.g('add', '.');
+    r.g('commit', '-q', '-m', 'widen the policy');
+    assert.strictEqual(run(r.d, 'feature', 'new', 'y', '--title', 'Y').code, 0);
+    fs.mkdirSync(path.join(r.d, 'docs', 'playbook', 'y'), { recursive: true });
+    fs.writeFileSync(path.join(r.d, 'docs', 'playbook', 'y', 'intent.md'), 'y\n');
+    assert.strictEqual(run(r.d, 'request', 'intent').code, 0);
+    run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
+    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /the policy leaves intent to a person at L0/);
+  }, '- tier: L0\n  policy: [spec]\n');
+  withIntent((r) => {
+    r.g('update-ref', '-d', 'refs/remotes/origin/main');
+    run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
+    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no remote default branch/);
+  });
+});
+
+test('a code verdict names the reviewed commit, which must still be the branch tip', () => withIntent((r) => {
+  // Put the feature at the review gate directly (the earlier gates are not under test here).
+  const dir = path.join(r.d, 'docs', 'playbook', 'x');
+  fs.writeFileSync(path.join(dir, 'review-report.md'), 'report\n');
+  r.g('switch', '-q', '-c', 'playbook/x');
+  fs.writeFileSync(path.join(r.d, 'a.js'), '1\n');
+  r.g('add', 'a.js');
+  r.g('commit', '-q', '-m', 'code');
+  const tip = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: r.d }).toString().trim();
+  const file = path.join(r.d, '.playbook', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const f = st.features.x;
+  for (const g of ['intent', 'spec', 'plan', 'tasks']) f.gates[g].status = 'approved';
+  f.gates.review = { ...f.gates.review, status: 'awaiting-approval', hash: require('../lib/state').hashFile(path.join(dir, 'review-report.md')) };
+  fs.writeFileSync(file, JSON.stringify(st));
+  assert.match(run(r.d, 'record-verdict', 'review', '--file', report(r, RV)).err, /needs --sha/);
+  assert.match(run(r.d, 'record-verdict', 'review', '--file', report(r, RV), '--sha', 'HEAD~1').err, /is not the tip of playbook\/x/);
+  const c = run(r.d, 'record-verdict', 'review', '--file', report(r, RV), '--sha', tip);
+  assert.strictEqual(c.code, 0, c.err);
+  const v = JSON.parse(fs.readFileSync(verdict.file(r.d, 'x', 'review', 'reviewer'), 'utf8'));
+  assert.strictEqual(v.codeSha, tip);
+}));
 
 test('a configured MCP server does not block policy approval of other gates', () => withIntent((r) => {
   fs.writeFileSync(path.join(r.d, '.mcp.json'), JSON.stringify({ mcpServers: { anything: {} } }));

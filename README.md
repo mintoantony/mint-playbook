@@ -171,7 +171,8 @@ nothing auto-merges.** An invalid file counts as no file until it is fixed.
 **Policy approvals** are made by the runner, never by an agent:
 
 1. The runner saves each reviewer's own report with
-   `playbook.js record-verdict <gate> --file <report>`.
+   `playbook.js record-verdict <gate> --file <report>`, adding `--sha <commit>` for `review` and
+   `release`: the commit the reviewer saw, which must still be the tip of the feature branch.
    - The format is read from the report's first line: `Verdict:` for the doc-reviewer, and
      `Reviewer report:` or `Security report:` for code review. Anything else is refused.
    - The verdict goes to `.playbook/reviews/`, tied to the hash of the document awaiting approval.
@@ -179,9 +180,11 @@ nothing auto-merges.** An invalid file counts as no file until it is fixed.
    - A verdict that an agent writes under `docs/playbook/` is never read.
 2. `playbook.js approve-by-policy <gate>` approves only when all of these hold:
    - the gate is awaiting approval;
-   - the policy **at the commit the feature started from** (recorded in state when it was
-     created) allows the gate at the feature's tier. A policy changed on the feature branch
-     never grants anything to that feature;
+   - the policy **on the remote default branch**, read where the feature's recorded start commit
+     meets `origin/HEAD` (or `origin/main` or `origin/master`), allows the gate at the feature's
+     tier. A policy committed only locally, on the feature branch or before `feature new`,
+     never grants anything. With no remote default branch, every gate is a person's. The
+     runner fetches before it approves, so the remote-tracking refs are fresh;
    - every verdict the gate needs is clean, for this exact document and, for code gates, the
      current branch tip:
      - `review` needs both the code reviewer's and the security reviewer's verdicts;
