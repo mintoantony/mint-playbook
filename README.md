@@ -223,6 +223,7 @@ Questions to you are always asked in the main session, because subagents cannot 
 | H5 | PostToolUse `Edit\|Write\|MultiEdit` | Runs the configured `lint` on the changed file only (not on files outside the worktree or under `docs/playbook/`). If lint fails, Claude gets the output and fixes it. It also records the last edit time for H8. |
 | H7 | PreToolUse `mcp__.*deploy.*__release` | Release gate. Dev is allowed and staging asks you. Prod is denied unless the `review` and `release` gates are approved and `release/approved-changes.json` lists a ticket that matches the version. |
 | H8 | SubagentStop | A builder cannot stop until a passing proof run (`playbook.js proof`) is recorded after its last edit. |
+| H9 | PreToolUse `Bash\|PowerShell` | **Shell write guard.** It applies H2's always-deny set, H3's test lock and H2's gate and ownership rules to the files a shell command writes. It covers redirects (`>`, `>>`, `&>`, `>&`), `tee`, `cp`, `mv`, `rm`, `touch`, `truncate`, `sed -i`, `perl -i`, `dd of=`, `find -delete`, the PowerShell `Set-Content`, `Add-Content`, `Out-File`, `New-Item`, `Remove-Item`, `Copy-Item`, `Move-Item` and `Rename-Item` cmdlets and their aliases, and `[IO.File]::Write*`/`Append*`. Text in quotes, PowerShell here-strings, comments and heredoc bodies is not a command, so commit messages pass. Git Bash paths (`/d/repo/...`) are read as Windows paths. Paths outside the repository and under `.git/` pass, and creating a directory is not checked. It is **best effort**: a path in a variable or a substitution is not resolved (only a command that names `.playbook` is then denied), and writes made through `xargs`, `eval`, interpreters (`node -e`, `python -c`) or `git` itself are not seen. The sandbox is the boundary. |
 
 H2, H3 and H4 share one PreToolUse entry in `hooks/hooks.json`. Its matcher is
 `Edit|Write|MultiEdit|NotebookEdit|Read`, and it runs one script, `hooks/pre-write.js`. In the design, H6 recorded proofs from
@@ -250,7 +251,7 @@ release gate (H7), which also denies when `.playbook/state.json` is unreadable, 
 production release should fail closed.
 
 The hooks are **not a security boundary**. A user, or an agent with an unrestricted shell, can
-still change files through Bash or edit `.playbook/` by hand. For hard enforcement, use both of
+still change files through Bash in ways H9 does not recognise, or edit `.playbook/` by hand. For hard enforcement, use both of
 these:
 
 - **Managed settings**, deployed by an administrator through MDM or the admin console. Start from
@@ -339,7 +340,8 @@ claude plugin validate D:/mint-playbook
 - **Hook denials are labelled "hook error".** Claude Code shows a PreToolUse deny as
   `PreToolUse:Write hook error: <reason>`. This is a deliberate deny, not a crash.
 - **The hooks are not a security boundary.** See [Enforcement strength](#enforcement-strength).
-  Writes made through Bash (`echo > src/x.js`) are not checked by H2.
+  H9 checks the common shell writes (`echo > src/x.js`) on a best-effort basis, but not writes
+  through variables, interpreters or `git`.
 - **Single repository.** The feature branch, worktrees and state all live in one git
   repository. Monorepos work, but a feature cannot span several repositories.
 - **The design's H6 hook is replaced by `playbook.js proof`.** Proof runs done any other way are
