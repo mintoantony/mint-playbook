@@ -133,3 +133,27 @@ test('bugfix (the default) and off: task check is unchanged; config refuses othe
     } finally { s.done(); }
   }
 });
+
+test('review fixes: a missing or directory test never matches; paths stay inside; task add needs --tests in strict', () => {
+  // The named test is never written; another file fails and prints its name.
+  const s = setup({ proof: 'node -e "console.log(\'one.test.js\'); process.exit(1)"' });
+  try {
+    let r = run(s.wt, 'proof', '--red');
+    assert.strictEqual(r.code, 1);
+    assert.match(r.err, /a named test is missing or not a file inside the worktree/);
+    fs.mkdirSync(path.join(s.wt, 'test', 'one.test.js'), { recursive: true });
+    assert.match(run(s.wt, 'proof', '--red').err, /missing or not a file/);
+    const a = JSON.parse(fs.readFileSync(path.join(s.wt, '.playbook', 'active-task.json'), 'utf8'));
+    assert.deepStrictEqual(a.proofs, [], 'a rejected red records nothing');
+    r = run(s.d, 'task', 'add', 'X1', '--owns', 'src/x.js,test/x.test.js', '--proof', 'true', '--depends', 'T1');
+    assert.strictEqual(r.code, 1);
+    assert.match(r.err, /X1 must name its test file\(s\).*pass --tests/);
+    r = run(s.d, 'task', 'add', 'X1', '--owns', 'src/x.js,test/x.test.js', '--proof', 'true', '--depends', 'T1', '--tests', 'test/x.test.js');
+    assert.strictEqual(r.code, 0, r.err);
+  } finally { s.done(); }
+  const T = (o) => ({ id: 'T1', title: 'T1', covers: [], depends_on: ['T0'], owns: ['test/**', '**'], shared: [], tests: ['test/a.test.js'], proof: 'p', kind: 'task', ...o });
+  const B = { id: 'T0', title: 'T0', covers: [], depends_on: [], owns: [], shared: [], tests: [], proof: 'p', kind: 'bootstrap' };
+  for (const bad of ['../x.test.js', '/abs/x.test.js', 'C:/x.test.js', ['test', 'a.test.js'].join(String.fromCharCode(92))]) {
+    assert.match(tasks.validate([B, T({ tests: [bad] })], [], { tdd: 'strict' }).map((e) => e.msg).join('\n'), /relative path with forward slashes/, bad);
+  }
+});
