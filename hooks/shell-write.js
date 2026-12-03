@@ -40,12 +40,12 @@ function handler(input) {
 
   const targets = writeTargets(command, input.tool_name);
   if (!targets.length) return null;
-  if (st === 'corrupt' && headless.isHeadless(mainRoot)) return hookio.deny(EVENT, 'playbook state is unreadable; a headless run fails closed');
+  if (st === 'corrupt' && headless.isHeadless()) return hookio.deny(EVENT, 'playbook state is unreadable; a headless run fails closed');
   const inMainSession = !input.agent_id || sameDir(wtRoot, mainRoot);
   const slug = st === 'corrupt' ? null : st.activeFeature;
   let activeTask = !inMainSession ? safeJson(path.join(wtRoot, '.playbook', 'active-task.json'), null) : null;
   if (activeTask && typeof activeTask !== 'object') activeTask = null;
-  const config = safeJson(path.join(mainRoot, '.playbook', 'config.json'), {}) || {};
+  const config = (headless.isHeadless() ? readJson(path.join(mainRoot, '.playbook', 'config.json'), {}) : safeJson(path.join(mainRoot, '.playbook', 'config.json'), {})) || {};
 
   for (const t of targets) {
     // A variable or substitution cannot be resolved here; only a mention of .playbook is denied.

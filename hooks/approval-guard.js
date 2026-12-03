@@ -6,6 +6,7 @@ const hookio = lib('hookio.js');
 const guards = lib('guards.js');
 const paths = lib('paths.js');
 const state = lib('state.js');
+const headless = lib('headless.js');
 
 const EVENT = 'PreToolUse';
 function stateExists(cwd) {
@@ -22,7 +23,7 @@ function handler(input) {
   const command = input && input.tool_input && input.tool_input.command;
   const reason = guards.decideApprovalCommand(command);
   if (!reason) return null;
-  if (!stateExists((input && input.cwd) || process.cwd())) return null;
+  if (!headless.isHeadless() && !stateExists((input && input.cwd) || process.cwd())) return null;
   return hookio.deny(EVENT, reason);
 }
 

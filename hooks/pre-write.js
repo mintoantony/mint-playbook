@@ -53,7 +53,7 @@ function handler(input) {
 
   const read = tool === 'Read';
   if (st === 'corrupt') {
-    if (headless.isHeadless(mainRoot)) return hookio.deny(EVENT, 'playbook state is unreadable; a headless run fails closed');
+    if (headless.isHeadless()) return hookio.deny(EVENT, 'playbook state is unreadable; a headless run fails closed');
     // State unreadable: only .playbook/** stays protected (spec 7.6).
     return !read && guards.underPlaybook(relMain, relWt)
       ? hookio.deny(EVENT, 'playbook state is unreadable; fix .playbook/state.json before changing .playbook/')
@@ -67,7 +67,7 @@ function handler(input) {
   let activeTask = !read && !inMainSession
     ? safeJson(path.join(wtRoot, '.playbook', 'active-task.json'), null) : null;
   if (activeTask && typeof activeTask !== 'object') activeTask = null;
-  const config = read ? {} : safeJson(path.join(mainRoot, '.playbook', 'config.json'), {}) || {};
+  const config = read ? {} : (headless.isHeadless() ? readJson(path.join(mainRoot, '.playbook', 'config.json'), {}) : safeJson(path.join(mainRoot, '.playbook', 'config.json'), {})) || {};
 
   // Order: always-deny, H4 secrets, H3 test lock, H2 gate/ownership.
   let reason = null;
