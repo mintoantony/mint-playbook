@@ -57,9 +57,9 @@ test('github sync: a parent issue, one issue per requirement and task, labelled 
     assert.match(r.out, /epic Import: 101\n {2}requirement R1: the system must import CSV: 102/);
     const cmds = gh.cmds();
     assert.deepStrictEqual(cmds.filter((c) => c.startsWith('label')), [
-      'label create playbook --color 5319e7 --force --repo o/r',
-      'label create req --color 0e8a16 --force --repo o/r',
-      'label create task --color 1d76db --force --repo o/r',
+      'label create playbook --color 5319e7 --repo o/r',
+      'label create req --color 0e8a16 --repo o/r',
+      'label create task --color 1d76db --repo o/r',
     ], 'labels are made once per run');
     assert.ok(cmds.includes('issue create --repo o/r --title Import --body-file - --label playbook'));
     assert.ok(cmds.includes('issue create --repo o/r --title R1: the system must import CSV --body-file - --label playbook --label req'));
@@ -138,4 +138,22 @@ test('config set tracker github picks the adapter with tracker.repo', () => {
     const a = tr.adapter(s.d);
     assert.strictEqual(a.name, 'github');
   } finally { s.done(); }
+});
+
+test('github: long titles are cut to 256 characters; existing labels are kept', () => {
+  const gh = stubGh({ fail: (args) => args[0] === 'label' });
+  const exec = (args, input) => {
+    if (args[0] === 'label') throw new Error('gh label create: label with name "playbook" already exists; use `--force` to update its color and description');
+    return gh.exec(args, input);
+  };
+  const a = github({}, { exec });
+  const long = 'R1: ' + 'x'.repeat(300);
+  a.createItem({ kind: 'requirement', title: long, body: 'full text' });
+  const args = gh.calls.find((c) => c[0].startsWith('issue create'))[0];
+  const title = args.slice(args.indexOf('--title ') + 8, args.indexOf(' --body-file'));
+  assert.strictEqual(title.length, 256);
+  assert.ok(title.endsWith('…'));
+  // Any other label failure still fails the create.
+  const b = github({}, { exec: () => { throw new Error('gh label create: HTTP 401'); } });
+  assert.throws(() => b.createEpic({ title: 't' }), /401/);
 });
