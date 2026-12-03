@@ -320,6 +320,24 @@ test('release/approved-changes.json is always denied to the agent', () => withRe
   assert.match(guards.decideAlwaysDeny({ relMain: 'release/approved-changes.json', relWt: null, state: null, slug: null, config: {} }), /release manager/);
 }));
 
+test('on macOS (case-insensitive by default) always-deny paths match in any letter case', () => {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  try {
+    const deny = (relMain, config = {}) => guards.decideAlwaysDeny({ relMain, relWt: null, state: null, slug: null, config });
+    assert.match(deny('Release/Approved-Changes.JSON'), /release manager/);
+    assert.match(deny('.PlayBook/state.json'), /playbook state/);
+    assert.match(deny('docs/playbook/x/Evidence.JSONL'), /exported evidence ledger/);
+    assert.notStrictEqual(deny('Secret/Keys.txt', { protected: ['secret/**'] }), null);
+    assert.strictEqual(deny('docs/approved-changes.json'), null);
+    assert.match(guards.decideTestEdit({ relWt: 'SRC/A.test.js', activeTask: { kind: 'bugfix', lockedTests: ['src/a.test.js'] } }), /locked/);
+    // An absolute path whose root differs only in case is still inside the repository.
+    assert.strictEqual(require('../lib/paths').rel('/Users/x/Repo/.playbook/state.json', '/Users/x/repo'), '.playbook/state.json');
+  } finally {
+    Object.defineProperty(process, 'platform', real);
+  }
+});
+
 test('a user session in their own linked worktree (no agent_id) is the main session', () => withNestedWorktree((d, wt) => {
   // no active task: a builder would be told to run task start; the main session is told not to implement
   denied(call(wt, 'Write', { file_path: path.join(wt, 'src', 'api', 'x.js'), content: 'x' }), /orchestrator does not implement/);
