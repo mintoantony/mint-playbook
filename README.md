@@ -111,6 +111,40 @@ Gate statuses are `pending`, `awaiting-approval`, `approved`, `rejected` and `st
   `risk check` exits with code 3 and the feature is flagged for a person until a person approves
   the next gate at the new tier.
 
+### Policy (playbook-policy.yaml)
+
+A committed `playbook-policy.yaml` at the repository root says which gates a policy may approve
+at each risk tier, instead of a person. **With no file, every gate is approved by a person and
+nothing auto-merges.** An invalid file counts as no file until it is fixed.
+
+```yaml
+- tier: L0
+  policy: [spec, plan, tasks, review]   # gates a policy may approve at L0
+  human: [intent, release]              # optional; any gate not under policy is a person's
+  autoMerge: true
+- tier: L1
+  policy: [spec, plan]
+- path: "migrations/**"                 # path rule: a diff touching it is at least L3
+  tier: L3
+- safeServers: [docs, github]           # MCP servers that cannot deploy
+```
+
+- A tier that is not listed leaves every gate to a person. A gate may not be under both
+  `policy` and `human`; unknown gates, tiers and keys are errors.
+- Path rules feed the risk floor. They can only raise it.
+- A diff that touches a control path never auto-merges, whatever `autoMerge` says.
+- `release` is never approved by policy while any MCP server that may deploy is configured: every
+  server in `.mcp.json` (of any worktree) or `~/.claude.json` counts unless it is listed under
+  `safeServers`, and a name containing `deploy` always counts. An unreadable config file counts
+  too. Plugin-provided servers are not seen.
+- `policy check` warns when `autoMerge` is on at `L2` or `L3`.
+- The file is always denied to agents, and changing it makes the diff `L2` or higher, so a
+  person edits and reviews it.
+- `node <plugin>/bin/playbook.js policy check` validates the file and prints what each tier
+  allows. It exits non-zero when the file is invalid.
+
+The policy engine is in place; approving gates with it is the job of the runner (L3-3, #10).
+
 Today every gate still needs a person, so the tier is information. The Level 3 roadmap (#23)
 lets a committed policy act on it.
 
@@ -171,7 +205,7 @@ blocks the agent from running `playbook.js approve|reject|reopen` through Bash.
 `bin/playbook.js` is the only writer of `.playbook/`. Skills call it, and you can call it too:
 
 ```
-node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get | risk [check]
+node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get | risk [check] | policy check
 ```
 
 `node <plugin>/bin/playbook.js` with no arguments prints the full usage.
@@ -218,7 +252,7 @@ Questions to you are always asked in the main session, because subagents cannot 
 |---|---|---|
 | H0 | SessionStart | Adds the active feature, stage, pending or stale gates and the next step to the session. |
 | H1 | PreToolUse `Bash\|PowerShell` | Denies commands that run `node ... playbook.js approve`, `reject` or `reopen`. Mentions of the words (a commit message, a grep pattern) pass. |
-| H2 | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` (shared entry, see below) | **Gate and ownership guard.** It always denies `.playbook/state.json`, `config.json` and `approvals/**`, `release/approved-changes.json` (the release manager edits it outside Claude), the configured `protected` paths, and approved (hash-locked) documents. Before the `tasks` gate it allows only `docs/playbook/**`. After it, a builder worktree may write only its task's `owns` and `shared` files, and the main session may write only `docs/playbook/**`. A builder is a subagent (its hook payload carries `agent_id`) working in a linked worktree; your own session in a linked worktree counts as the main session. These gate rules apply only while the active feature is in flight (see below). |
+| H2 | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` (shared entry, see below) | **Gate and ownership guard.** It always denies `.playbook/state.json`, `config.json` and `approvals/**`, `release/approved-changes.json` (the release manager edits it outside Claude), `playbook-policy.yaml` (a person edits it outside Claude), the configured `protected` paths, and approved (hash-locked) documents. Before the `tasks` gate it allows only `docs/playbook/**`. After it, a builder worktree may write only its task's `owns` and `shared` files, and the main session may write only `docs/playbook/**`. A builder is a subagent (its hook payload carries `agent_id`) working in a linked worktree; your own session in a linked worktree counts as the main session. These gate rules apply only while the active feature is in flight (see below). |
 | H3 | PreToolUse, shared entry with H2 | Test lock. For a bug-fix task, once the failing test is committed, it denies edits to that test: "fix the code, not the test". |
 | H4 | PreToolUse, shared entry with H2 | Secret guard. It denies content that looks like a key or token, and gives a best-effort deny when reading `.env*` or `secrets/**`. |
 | H5 | PostToolUse `Edit\|Write\|MultiEdit` | Runs the configured `lint` on the changed file only (not on files outside the worktree or under `docs/playbook/`). If lint fails, Claude gets the output and fixes it. It also records the last edit time for H8. |
@@ -238,7 +272,7 @@ gate is not approved, or some task is not done. When every gate is approved and 
 done, the main session can edit the project normally again. To leave a feature without finishing
 it, run `node <plugin>/bin/playbook.js feature use --none`: with no active feature there are no
 gate rules. `feature use <slug>` or `feature new <slug>` turns them back on. In every case the
-always-deny set (`.playbook/`, `release/approved-changes.json`, `protected` paths, approved
+always-deny set (`.playbook/`, `release/approved-changes.json`, `playbook-policy.yaml`, `protected` paths, approved
 documents), the secret guard (H4) and the test lock (H3) stay on.
 
 ### Enforcement strength
