@@ -364,8 +364,15 @@ write state itself.
 - The runner refuses these commands from a stage:
   - `approve`, `approve-by-policy`, `reject`, `reopen`, `record-verdict`, `resume`, `run` and
     `preflight`;
-  - `config set` of the cost caps or `protected`;
+  - every `config` change;
+  - `suite` and `proof`, because they run the test and proof commands, which are code the agent
+    wrote, and the runner is outside the sandbox;
   - any command whose cwd is outside the repository.
+
+  A refused command parks the feature with the refusal as the reason. **Limit:** a build stage
+  that needs `suite` or `proof` parks for now, so unattended runs cover the document stages and
+  a build only up to that point.
+- **A hung stage** is killed after an hour, and the feature parks.
 
 ### Headless runs
 

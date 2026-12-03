@@ -36,6 +36,18 @@ if (mode === 'intent') {
 } else if (mode === 'approve') {
   const r = pb('approve', 'intent');
   result = 'approve exit ' + r.status + ' ' + r.stderr.trim();
+} else if (mode === 'shell') {
+  pb('config', 'set', 'test', 'node -e "1"');
+  pb('suite', 'baseline');
+  pb('proof', 'T1');
+} else if (mode === 'hang') {
+  setTimeout(() => {}, 60000);
+  return;
+} else if (mode === 'garbage') {
+  process.stdout.write('not json');
+  process.exit(0);
+} else if (mode === 'fail') {
+  process.exit(3);
 }
 process.stdout.write(JSON.stringify({ result, total_cost_usd: cost, is_error: false }));
 `;
@@ -59,6 +71,7 @@ function setup() {
   const ctx = {
     cwd: d, preflight: { home, platform: 'linux', managed: path.join(home, 'managed.json'), env: {}, exists: () => false },
     claude: [process.execPath, stub],
+    stageTimeoutMs: 4000,
   };
   const cli = (...argv) => {
     let out = '';
@@ -137,7 +150,7 @@ test('the relay refuses a person\'s commands', () => withSetup(async (s) => {
   s.stage('approve');
   await s.cli('run', '--once');
   const log = fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8');
-  assert.match(log, /No progress/);
+  assert.match(log, /runner refuses:\s+- approve intent: approve is for a person/);
   assert.strictEqual(relay.refusal(['approve', 'intent']) !== null, true);
   assert.strictEqual(relay.refusal(['config', 'set', 'maxRunUsd', '99']) !== null, true);
   assert.strictEqual(relay.refusal(['resume', 'x']) !== null, true);
@@ -180,4 +193,36 @@ test('STOP ends the run before the next stage', () => withSetup(async (s) => {
   const r = await s.cli('run', '--loop');
   assert.match(r.out, /stopped by \.playbook\/STOP: incident/);
   assert.strictEqual(s.calls().length, 0);
+}));
+
+test('the relay never runs a shell command for a stage; the stage parks on the refusal', () => withSetup(async (s) => {
+  for (const argv of [['suite', 'baseline'], ['suite', 'check'], ['proof', 'T1'], ['config', 'set', 'test', 'x'], ['config', 'set', 'lint', 'x']]) {
+    assert.ok(relay.refusal(argv), argv.join(' '));
+  }
+  assert.strictEqual(relay.refusal(['config', 'get', 'test']), null);
+  s.stage('shell');
+  await s.cli('run', '--once');
+  const reason = s.st().features.x.parked.reason;
+  assert.match(reason, /^The stage needed commands the runner refuses/);
+  assert.match(reason, /config set: config is changed only by a person/);
+  assert.match(reason, /suite baseline: suite runs a shell command/);
+  assert.match(reason, /proof T1: proof runs a shell command/);
+}));
+
+test('a hung stage is killed and parks; a failed or unreadable stage parks and counts the whole cap', () => withSetup(async (s) => {
+  await s.cli('feature', 'new', 'y', '--title', 'Y');
+  await s.cli('feature', 'new', 'z', '--title', 'Z');
+  s.stage('hang');
+  await s.cli('run', '--once');
+  assert.match(s.st().features.x.parked.reason, /The stage failed \(timed out/);
+  s.stage('fail');
+  await s.cli('run', '--once');
+  assert.match(s.st().features.y.parked.reason, /The stage failed \(exit 3\)/);
+  // A result that is not JSON counts as the whole stage cap: 4 of a 5 run cap leaves 1.
+  await s.cli('config', 'set', 'maxRunUsd', '5');
+  await s.cli('feature', 'new', 'w', '--title', 'W');
+  s.stage('garbage');
+  await s.cli('run', '--loop');
+  const budgets = s.calls().slice(2).map((c) => c.args[c.args.indexOf('--max-budget-usd') + 1]);
+  assert.deepStrictEqual(budgets, ['4', '1']);
 }));

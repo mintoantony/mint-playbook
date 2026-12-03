@@ -38,6 +38,7 @@ function main(argv, ctx = {}) {
     stderr: ctx.stderr || process.stderr,
     preflight: ctx.preflight, // test seam: settings files, platform, home
     claude: ctx.claude, // test seam: the claude command for run
+    stageTimeoutMs: ctx.stageTimeoutMs, // test seam: the stage timeout for run
   };
   const cmd = argv[2];
   if (!cmd || !Object.prototype.hasOwnProperty.call(COMMANDS, cmd)) {
