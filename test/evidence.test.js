@@ -209,6 +209,11 @@ test('the export is read-only, always denied to agents, and summary prints the e
   assert.throws(() => fs.writeFileSync(to, 'x'));
   ev.exportLedger(d, 'x'); // a second export overwrites the read-only copy
   assert.match(guards.decideAlwaysDeny({ relMain: 'docs/playbook/x/evidence.jsonl', relWt: null, state: null, slug: null, config: {} }), /exported evidence ledger/);
+  assert.match(run(d, 'evidence', 'export').err, /needs the release gate approved/);
+  const st = stateOf(d);
+  st.features.x.gates.release.status = 'approved';
+  fs.writeFileSync(stateFile(d), JSON.stringify(st));
+  assert.match(run(d, 'evidence', 'export').err, /does not verify; not exported/);
   const s = run(d, 'evidence', 'summary').out;
   assert.match(s, /^## Evidence/);
   assert.match(s, /Ledger: 3 records/);

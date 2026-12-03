@@ -131,7 +131,7 @@ Each record carries the hash of the one before it, and the feature's state keeps
   issue comment, and `evidence verify --anchor "<count> <hash>"` checks that the anchored record
   is still in the chain.
 - Approving `release` exports a read-only copy to `docs/playbook/<slug>/evidence.jsonl`. Agents
-  are always denied that path too. `evidence summary` prints the Markdown that the release skill
+  are always denied that path too. `evidence export` redoes the copy if it failed. `evidence summary` prints the Markdown that the release skill
   adds to the pull request body.
 - A feature created before the ledger existed starts with a `snapshot` record of its state.
 - Review findings, merges into the base branch and deploys are recorded by the runner (L3-8 to
