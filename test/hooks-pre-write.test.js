@@ -176,6 +176,9 @@ test('unit: decide functions', () => {
   assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.js', content: 'ATC' + 'TT3xFfGN0' + 'x'.repeat(30) }));
   assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.js', content: 'ATB' + 'B' + 'Z'.repeat(28) }));
   assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: '.env', content: 'JIRA_' + 'PAT=NjQ5ODc2NTQzMjEwOkFiQ2RFZkdo' }));
+  assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.json', content: '{ "JIRA_' + 'PAT": "NjQ5ODc2NTQzMjEwOkFiQ2RFZkdo" }' }));
+  assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.py', content: "{'JIRA_" + "API_TOKEN': 'NjQ5ODc2NTQzMjEwOkFiQ2RFZkdo'}" }));
+  assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.yml', content: 'jira_' + 'pat: NjQ5ODc2NTQzMjEwOkFiQ2RFZkdo' }));
   assert.strictEqual(guards.decideSecrets({ toolName: 'Write', relMain: 'README.md', content: 'export JIRA_API_TOKEN=<token> # from ATATT tokens page' }), null);
   assert.strictEqual(guards.decideSecrets({ toolName: 'Read', relMain: '.env.sample' }), null);
   assert.strictEqual(guards.decideSecrets({ toolName: 'Write', relMain: '.env', content: 'A=1' }), null);

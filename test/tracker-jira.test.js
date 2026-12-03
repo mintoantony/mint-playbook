@@ -181,11 +181,74 @@ test('jira unreachable: the gate moves, the calls are pending, and the token is 
   } finally { s.done(); }
 });
 
+test('jira: a task waits while a requirement it covers has no Story, then becomes its Sub-task', () => {
+  const s = setup();
+  try {
+    s.cli(undefined, 'init', 'x', '--title', 'Import');
+    s.write('intent.md', 'why');
+    s.write('spec.md', '- **R1** — import\n- **R2** — report\n');
+    let r1down = true;
+    const j = fakeJira({ down: (req) => r1down && req.method === 'POST' && JSON.parse(req.body).fields && JSON.parse(req.body).fields.summary === 'R1: import' });
+    const a = jira({ project: 'PROJ' }, { exec: j.exec, vars: CLOUD });
+    const f = { title: 'Import', tasks: { T1: { title: 'Parse', covers: ['R1', 'R9'] }, T2: { title: 'Docs', covers: [] } } };
+    tr.sync(s.d, 'x', f, { tracker: a, stderr: sink() });
+    let items = tr.readMap(s.d).features.x.items;
+    assert.deepStrictEqual(Object.keys(items).sort(), ['R2', 'epic', 'task:T2'], 'T1 waits for R1; R9 is not a requirement and is ignored');
+    r1down = false;
+    tr.sync(s.d, 'x', f, { tracker: a });
+    items = tr.readMap(s.d).features.x.items;
+    const t1 = j.created().find((x) => x.summary === 'T1: Parse');
+    assert.deepStrictEqual([t1.issuetype.name, t1.parent], ['Sub-task', { key: items.R1.key }]);
+    assert.strictEqual(j.issues.length, 5, 'one issue each, no duplicates');
+  } finally { s.done(); }
+});
+
+test('jira find: children are searched by parent without summary ~, and pages are followed', () => {
+  // Cloud pages by nextPageToken.
+  const cloudCalls = [];
+  const pages = { '': { issues: [{ key: 'P-1', fields: { summary: 'R1: a' } }], nextPageToken: 't2' }, t2: { issues: [{ key: 'P-2', fields: { summary: 'R2: b' } }], isLast: true } };
+  const c = jira({ project: 'PROJ' }, { vars: CLOUD, exec: (req) => {
+    const u = new URL(req.url);
+    cloudCalls.push(u.searchParams.get('jql'));
+    return { status: 200, text: JSON.stringify(pages[u.searchParams.get('nextPageToken') || '']) };
+  } });
+  assert.strictEqual(c.find({ title: 'R2: b', parent: 'PROJ-1' }).key, 'P-2');
+  assert.deepStrictEqual(cloudCalls, Array(2).fill('project = "PROJ" AND labels = "playbook" AND parent = "PROJ-1"'));
+  // Data Center pages by startAt, and stops at total.
+  const starts = [];
+  const all = Array.from({ length: 120 }, (_, i) => ({ key: `P-${i}`, fields: { summary: `S${i}` } }));
+  const d = jira({ project: 'PROJ' }, { vars: DC, exec: (req) => {
+    const at = Number(new URL(req.url).searchParams.get('startAt') || 0);
+    starts.push(at);
+    return { status: 200, text: JSON.stringify({ issues: all.slice(at, at + 50), total: all.length }) };
+  } });
+  assert.strictEqual(d.find({ title: 'S110', parent: 'PROJ-1' }).key, 'P-110');
+  assert.deepStrictEqual(starts, [0, 50, 100]);
+  starts.length = 0;
+  assert.strictEqual(d.find({ title: 'nope', parent: 'PROJ-1' }).key, null);
+  assert.deepStrictEqual(starts, [0, 50, 100]);
+});
+
+test('jira: descriptions are cut to 32767 characters', () => {
+  const j = fakeJira();
+  jira({ project: 'PROJ' }, { exec: j.exec, vars: CLOUD }).createEpic({ title: 'Big', body: 'x'.repeat(40000) });
+  assert.strictEqual(j.created()[0].description.length, 32767);
+});
+
 test('jira missing env or project: a clear error, no request sent', () => {
   const j = fakeJira();
   assert.throws(() => jira({ project: 'PROJ' }, { exec: j.exec, vars: { JIRA_BASE_URL: 'https://x' } }).createEpic({ title: 't' }),
     /JIRA needs JIRA_BASE_URL and either JIRA_EMAIL plus JIRA_API_TOKEN \(Cloud\) or JIRA_PAT \(Data Center\) in the environment/);
   assert.throws(() => jira({}, { exec: j.exec, vars: CLOUD }).find({ title: 't' }), /tracker\.project is not set/);
+  // The token never travels in cleartext: plain http only to this machine.
+  for (const url of ['http://jira.acme.test', 'ftp://x', 'not a url']) {
+    assert.throws(() => jira({ project: 'PROJ' }, { exec: j.exec, vars: { ...DC, JIRA_BASE_URL: url } }).find({ title: 't' }), /JIRA_BASE_URL (must use https|is not a URL)/, url);
+  }
+  for (const url of ['http://localhost:8080', 'http://127.0.0.1:2990/jira']) {
+    jira({ project: 'PROJ' }, { exec: j.exec, vars: { ...DC, JIRA_BASE_URL: url } }).find({ title: 't' });
+  }
+  assert.strictEqual(j.calls.length, 2);
+  j.calls.length = 0;
   assert.strictEqual(j.calls.length, 0);
 });
 

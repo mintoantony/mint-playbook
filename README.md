@@ -531,9 +531,12 @@ behind it: GitHub (#4), JIRA (#5) and more (#6).
     Epic Link field (for example `customfield_10008`) so Stories join their Epic, and
     `tracker.epicName` to the Epic Name field if your Epics require it.
 
+  `JIRA_BASE_URL` must use https (plain http only for `localhost` or `127.0.0.1`).
+
   The feature becomes an Epic, each requirement a Story under it, and each task a Sub-task under
-  the Story of the first requirement it covers (a task that covers none becomes a Story under the
-  Epic, because JIRA refuses a Sub-task under an Epic). Every item is labelled `playbook`. Options:
+  the Story of the first requirement it covers. A task waits for the next sync while a requirement
+  it covers has no Story yet. A task that covers none becomes a Story under the Epic, because JIRA
+  refuses a Sub-task under an Epic. Every item is labelled `playbook`. Options:
   `tracker.epicType`, `tracker.requirementType`, `tracker.taskType` (defaults `Epic`, `Story`,
   `Sub-task`), `tracker.labels` and `tracker.components` (comma-separated), and the status names
   `tracker.inProgress` (default `In Progress`) and `tracker.done` (default `Done`).
@@ -543,8 +546,8 @@ behind it: GitHub (#4), JIRA (#5) and more (#6).
     comment and moves to `done`; the release moves the Epic and Stories to `done`. Transitions are
     found by name (the transition's or its target status's). A name the workflow does not offer
     warns and leaves the issue as it is.
-  - Before each create, a JQL search for the exact summary under the same parent finds an issue
-    made earlier, so a lost answer never makes a duplicate. If JIRA is unreachable, calls go to
+  - Before each create, a JQL search finds an issue made earlier (by parent, or by summary for the
+    Epic, then an exact summary match), so a lost answer never makes a duplicate. If JIRA is unreachable, calls go to
     `tracker pending` and the playbook carries on. Tokens never appear in messages.
 - **Interface.** Every adapter call returns `{ key, url }`. The calls are `createEpic`,
   `createItem`, `link`, `transition`, `comment` and `find`. An optional `onEvent(name, data)`
