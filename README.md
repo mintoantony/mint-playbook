@@ -509,9 +509,19 @@ Skills never talk to a tracker. The CLI calls one small adapter, and other track
 behind it: GitHub (#4), JIRA (#5) and more (#6).
 
 - **Choosing a tracker.** `config set tracker <name>` picks the adapter. The default is `none`, where every call
-  is a no-op, so a project without a tracker behaves exactly as before. Today `none` is the only
-  adapter; `config set` refuses names that do not exist yet. Adapter options are keys such as
+  is a no-op, so a project without a tracker behaves exactly as before. The adapters are `none`
+  and `github`; `config set` refuses names that do not exist yet. Adapter options are keys such as
   `config set tracker.repo owner/name` or `tracker.project KEY`.
+- **GitHub** (`config set tracker github`, optional `tracker.repo owner/name`; otherwise the
+  checkout's own repository). It works through the `gh` CLI and its login (`gh auth login`):
+  - the feature becomes a parent issue labelled `playbook`, with `intent.md` as its body;
+  - each requirement and each task becomes an issue labelled `playbook` plus `req` or `task`.
+    Its body says `Part of #<parent>`, and it is added to the parent as a sub-issue;
+  - gate requests, approvals, rejections, reopens and the release are commented on the parent
+    issue, and a task that is done gets a comment and is closed.
+
+  If `gh` is missing or logged out, every call fails with a clear message and goes to
+  `tracker pending`. The playbook carries on.
 - **Interface.** Every adapter call returns `{ key, url }`. The calls are `createEpic`,
   `createItem`, `link`, `transition`, `comment` and `find`. An optional `onEvent(name, data)`
   decides what a playbook event means to that tracker.
