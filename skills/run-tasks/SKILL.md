@@ -1,11 +1,11 @@
 ---
 name: run-tasks
-description: Builds a playbook feature from its approved tasks.md in parallel waves - one builder agent per task in its own git worktree, serial merges into playbook/<slug> checked against the test baseline, a verifier after each wave, retries and progress commits. Use when the playbook's next action is build, when review added fix tasks, when a build was interrupted and must resume, or when the user runs /build.
+description: Builds a playbook feature from its approved tasks.md in parallel waves - one builder agent per task in its own git worktree, serial merges into the feature branch checked against the test baseline, a verifier after each wave, retries and progress commits. Use when the playbook's next action is build, when review added fix tasks, when a build was interrupted and must resume, or when the user runs /build.
 ---
 
 # Run tasks
 
-You are the orchestrator. You never write source code: builders do, each in its own worktree. You pick the next wave, dispatch the builders in parallel, merge their branches one at a time into `playbook/<slug>`, check the suite against the baseline after each merge, have a verifier check the wave, and record progress.
+You are the orchestrator. You never write source code: builders do, each in its own worktree. You pick the next wave, dispatch the builders in parallel, merge their branches one at a time into the feature branch, check the suite against the baseline after each merge, have a verifier check the wave, and record progress.
 
 This skill's base directory is shown when it loads. The CLI is `<skill base dir>/../../bin/playbook.js`. Resolve that to an absolute path once (`CLI` below) and run it as `node "<CLI>" <args>`; below, `playbook.js <args>` means that command. Run everything from the project root. Builders and the verifier cannot see this skill's base directory, so every prompt you send them carries `CLI` as an absolute path.
 
@@ -13,7 +13,8 @@ This skill's base directory is shown when it loads. The CLI is `<skill base dir>
 
 - **You only run git and the CLI.** A hook lets the main session edit only `docs/playbook/**`, and the CLI writes `progress.md` itself. Never edit source files, `tasks.md`, `plan.md` or `.playbook/` to make a merge or a test pass. When something needs a code change, it goes to a builder (a retry) or to the user.
 - **One question per message** when you must ask the user. Prefer multiple choice with your recommendation marked.
-- **Never touch the base branch.** All merges go into `playbook/<slug>`. Push and pull request come after the `release` gate, not here.
+- **Never touch the base branch.** All merges go into `<feature branch>`. Push and pull request come after the `release` gate, not here.
+- **Never pass `--no-verify`** or turn off signing. A failing hook is a failure to report, not to bypass.
 - Keep a short note per task as you go: branch, worktree path, commit SHA, and the last failure output. Retries and the stop message need it.
 
 ## 1. Preconditions (once per run)
@@ -22,9 +23,11 @@ This skill's base directory is shown when it loads. The CLI is `<skill base dir>
    - `action` is `build`: continue.
    - Anything else: tell the user what `next` says and run the `mint-playbook:playbook` skill, which handles it. Stop here.
    - A `playbook: ...` error: show it and run the `mint-playbook:playbook` skill. Stop here.
-2. If `git rev-parse -q --verify MERGE_HEAD` prints a SHA and the current branch is `playbook/<slug>`, a merge from an interrupted run is open: run `git merge --abort`.
+   Then run `playbook.js status --json` and note `branch`: the feature branch, `<feature branch>` below. It is `playbook/<slug>` unless the project's git conventions (`branchPrefix`, `branchTemplate` in the config) name it otherwise.
+2. If `git rev-parse -q --verify MERGE_HEAD` prints a SHA and the current branch is `<feature branch>`, a merge from an interrupted run is open: run `git merge --abort`. If `git rev-parse -q --verify CHERRY_PICK_HEAD` prints a SHA, run `git cherry-pick --abort`.
 3. Run `git status --porcelain`. If it prints anything, stop and ask the user to commit or stash those changes, listing them. Worktrees fork from the current commit, so the tree must be clean. Do not commit or stash for them.
-4. Branch: if `git branch --show-current` is not `playbook/<slug>`, run `git switch playbook/<slug>` when the branch exists (`git rev-parse -q --verify refs/heads/playbook/<slug>`), otherwise create it: first capture the current branch name with `git branch --show-current` (when it prints nothing, HEAD is detached: ask the user once which branch this feature will be merged into), run `git config branch.playbook/<slug>.playbookBase <name>` to store that base, then `git switch -c playbook/<slug>`. Later steps (review, pull request) read the base from that git config key. It branches from where the user is, which already holds the approved documents.
+4. Branch: if `git branch --show-current` is not `<feature branch>`, run `git switch <feature branch>` when the branch exists (`git rev-parse -q --verify refs/heads/<feature branch>`), otherwise create it: first capture the current branch name with `git branch --show-current` (when it prints nothing, HEAD is detached: ask the user once which branch this feature will be merged into), run `git config branch.<feature branch>.playbookBase <name>` to store that base (by default `git config branch.playbook/<slug>.playbookBase <name>`), then `git switch -c <feature branch>`. Later steps (review, pull request) read the base from that git config key. It branches from where the user is, which already holds the approved documents.
+4b. Base moved: when the branch already existed, read the base with `git config --get branch.<feature branch>.playbookBase`. If `git merge-base --is-ancestor <base> HEAD` fails, the base has commits the feature branch lacks. Ask the user one question: bring the feature branch up to date now with `playbook.js sync` (recommended), or continue without. `sync` merges the base in (or rebases onto it when `mergeStrategy` is `rebase`) and runs the suite check. On a conflict or new failures it puts the branch back where it was and exits 1: show its message and ask the user to resolve it by hand; do not resolve conflicts yourself. Run `sync` before the baseline (step 7) when there is none yet.
 5. Agent worktrees live in `.claude/worktrees/`. Run `git rev-parse --git-path info/exclude` and, if that file does not contain the line `.claude/worktrees/`, append it with Bash: `printf '%s\n' '.claude/worktrees/' >> "<that path>"`. This keeps the main checkout clean while builders work.
 6. Commands: run `playbook.js config get test`. If it prints `null`, find the test command the way step 2 ("Commands") of the `mint-playbook:claude-md` skill does (`package.json` scripts, `Makefile`, CI workflows, `README.md`), then ask the user one question: "Which single command runs the whole test suite and exits non-zero on failure? I found: `<command>`". Store the answer with `playbook.js config set test "<command>"`. Then run `playbook.js config get setup`; when it is not `null`, run it once here so the main checkout can run the suite.
 7. Baseline: run `playbook.js status --json`. When `baseline` is `null`, run `playbook.js suite baseline`. It records which tests already fail, so a merge counts as red only when it adds failures. Tell the user the result line in one sentence.
@@ -34,7 +37,7 @@ This skill's base directory is shown when it loads. The CLI is `<skill base dir>
 
 Run `playbook.js status --json` and look at `tasks`. For each task with status `dispatched` or `in-progress`:
 
-1. **Merged, unchecked.** The run stopped after the merge but before the status was recorded. This is the case when its recorded `branch` exists, `git merge-base --is-ancestor <branch> HEAD` succeeds, and `git log --merges -n 20 --format="%H %P %s"` shows a `merge(<slug>): <id> ...` commit whose second parent is `git rev-parse <branch>` (the branch's own commits are in). Run `playbook.js suite check`:
+1. **Merged, unchecked.** The run stopped after the merge but before the status was recorded. This is the case when its recorded `branch` exists, `git merge-base --is-ancestor <branch> HEAD` succeeds, and `git log --merges -n 20 --format="%H %P %s"` shows a `merge(<slug>): <id> ...` commit whose second parent is `git rev-parse <branch>` (the branch's own commits are in). With `mergeStrategy` `squash` or `rebase` (`playbook.js config get mergeStrategy`) there is no merge commit: the task is merged when `git log -n 20 --format="%H %s"` shows commits whose subject is what `playbook.js task message <id>` prints, made after the task was dispatched; "that merge commit" below means the newest of them, and `HEAD^1` the parent of the oldest. Run `playbook.js suite check`:
    - `suite: ok`: `playbook.js task set <id> done --branch <branch> --sha <branch tip>`, then clean up as in step 6.
    - Red, and `HEAD` is that merge commit: `git reset --hard HEAD^1`, then `playbook.js task set <id> failed --branch <branch> --sha <branch tip>`, and clean up as in step 6.
    - Red, and other commits came after the merge: stop and ask the user one question: revert that merge with `git revert -m 1 <merge sha>` and retry the task (recommended), or keep it and continue.
@@ -96,15 +99,8 @@ A failed task: note the failure output (with the builder's report) and record it
 Take the ready tasks in task-id order. For each:
 
 1. Note `PRE`: the SHA `git rev-parse HEAD` prints before this merge. Use that SHA literally below; shell variables do not survive between Bash calls.
-2. Merge. If the task's `shared` list is not empty, write its globs as union-merge attributes and merge in the same Bash call, quoting each glob:
-   ```
-   ATTR="$(git rev-parse --absolute-git-dir)/playbook-union-attributes"
-   printf '%s merge=union\n' "<glob 1>" "<glob 2>" > "$ATTR"
-   git -c core.attributesFile="$ATTR" merge --no-ff -m "merge(<slug>): <id> <title>" <branch>
-   ```
-   Git's union driver keeps both sides' added lines in those files instead of reporting a conflict. A project `.gitattributes` that marks those paths `binary` or `-merge` overrides it, and they conflict as usual.
-   Without `shared`: `git merge --no-ff -m "merge(<slug>): <id> <title>" <branch>`.
-3. The merge exits non-zero: list the conflicts with `git diff --name-only --diff-filter=U`, run `git merge --abort`, and the task failed ("merge conflict in <files>").
+2. Merge: `playbook.js task merge <id> --branch <branch>`. It integrates the branch into `<feature branch>` the way the config's `mergeStrategy` says: `merge` (the default) makes a `--no-ff` merge commit `merge(<slug>): <id> <title>`, `squash` makes one commit with the task's commit message, `rebase` replays the task's commits on top. The task's `shared` files merge with git's union driver, which keeps both sides' added lines instead of reporting a conflict (a project `.gitattributes` that marks them `binary` or `-merge` overrides it).
+3. It exits 1 on a conflict or a failing hook, after it has put `<feature branch>` back at `PRE` (it runs `git merge --abort` or its equivalent itself): the task failed, with its message ("conflict in <files>").
 4. If `git diff --name-only <PRE> HEAD` lists a manifest or lockfile (`package.json`, `package-lock.json`, `pyproject.toml`, `requirements*.txt`, `go.mod`, `Cargo.toml`, ...), run the setup command first.
 5. Run `playbook.js suite check`.
    - `suite: ok`: run `playbook.js task set <id> done --branch <branch> --worktree <worktree> --sha <sha>`. Then any task with status `blocked` whose dependencies are no longer `failed` goes back with `playbook.js task set <dependent> todo`.
@@ -130,7 +126,7 @@ When at least one task merged in this wave, first note `HEAD_BEFORE` (the SHA fr
 
 Afterwards, in this order:
 
-1. If `git branch --show-current` is not `playbook/<slug>`, or `git rev-parse HEAD` is not `HEAD_BEFORE`, the verifier moved the checkout: run `git switch -f playbook/<slug> && git reset --hard <HEAD_BEFORE>` and tell the user.
+1. If `git branch --show-current` is not `<feature branch>`, or `git rev-parse HEAD` is not `HEAD_BEFORE`, the verifier moved the checkout: run `git switch -f <feature branch> && git reset --hard <HEAD_BEFORE>` and tell the user.
 2. If `git stash list | wc -l` changed, tell the user the verifier stashed something (`git stash list` shows it); leave the stash alone.
 3. If `git status --porcelain` prints anything, run `git checkout -- . && git clean -fd` and tell the user the verifier left changes and they were discarded.
 
@@ -161,7 +157,7 @@ Tell the user in one line: wave n, merged ids, failed ids. Then go back to step 
 
 When `waves --next --json` prints `[]`, run `playbook.js status --json`.
 
-- **Every task is `done`:** tell the user the build is complete on `playbook/<slug>` (task count, waves, retries). Return to the `mint-playbook:playbook` skill's loop if it sent you here, otherwise run it now; its next action is `write-review`. Fix tasks that review adds (`playbook.js task add`) come back here through `build` and run through the same loop.
+- **Every task is `done`:** tell the user the build is complete on `<feature branch>` (task count, waves, retries). Return to the `mint-playbook:playbook` skill's loop if it sent you here, otherwise run it now; its next action is `write-review`. Fix tasks that review adds (`playbook.js task add`) come back here through `build` and run through the same loop.
 - **Otherwise** (tasks `failed` after two attempts, or `blocked`): stop and send one message: each failed task with its last failure output (shortened to the lines that matter) and kept branch, the blocked tasks, and one question:
   - (a) Retry the failed tasks once more (`playbook.js task set <id> todo`, and the blocked ones back to `todo`), then run this loop again.
   - (b) Stop, so you can change the plan or the tasks (`/mint-playbook:reopen tasks`) or fix it by hand.
@@ -199,7 +195,7 @@ b. Run the setup command (node "<CLI>" config get setup; null means none).
 c. Tests first, then code. Edit only files matching owns; append to shared files, never rewrite them. For kind: bugfix, commit the failing test first and lock it with node "<CLI>" task lock-tests <path>.
 c2. Clean code: write the code following the clean-code skill (build mode) and SOLID with judgment. Once the tests pass, read your own diff, fix what the skill finds inside owns in small steps (proof after each), and list problems outside your task as follow-ups.
 d. Run the format command (node "<CLI>" config get format) on the files you changed, then the proof: PLAYBOOK_PORT_OFFSET=<n> node "<CLI>" proof. Fix the code until it passes.
-e. Commit only the files you changed inside owns and shared: git add -- <those paths>, then git commit -m "feat(<slug>): <id> <title>" (add --allow-empty when nothing changed; there must be a commit). Never git add -A.
+e. Commit only the files you changed inside owns and shared: git add -- <those paths>, then git commit -m "<message>" with exactly the message node "<CLI>" task message <id> prints, for every commit of the task (add --allow-empty when nothing changed; there must be a commit). Never git add -A. Never pass --no-verify; a failing commit hook is fixed or reported.
 f. Report your branch, worktree path, commit SHA and the pasted proof output, in your report format.
 
 Do not edit tasks.md, plan.md, spec.md, intent.md or anything under .playbook. If a test fails, fix the code, not the test.
@@ -209,7 +205,7 @@ For T0: copy each file from the bootstrap folder to the same path under the work
 ## 6. Verifier prompt
 
 ````
-Verify wave <n> of the playbook feature "<slug>" on branch playbook/<slug>, in this checkout.
+Verify wave <n> of the playbook feature "<slug>" on branch <feature branch>, in this checkout.
 
 CLI: <CLI>    (run it as node "<CLI>" <args> from the project root)
 

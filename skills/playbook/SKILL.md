@@ -23,7 +23,7 @@ Below, `playbook.js <args>` means that command. Run it from the project root.
 - **The human approves.** Gates pass only when the user types `/mint-playbook:approve <gate>` or `/mint-playbook:reject <gate> "<reason>"`. Approving, rejecting and reopening are human-only commands; a hook blocks you from running them, so give the user the command to type.
 - **Approved documents are locked.** A hook denies edits to them. To change one, the user types `/mint-playbook:reopen <gate>`; later gates then become stale and need approval again.
 - **Documents first.** Until the `tasks` gate is approved, a hook allows writes only under `docs/playbook/`. Source code waits for the build. Once a feature is done (every gate approved, every task done), or after `playbook.js feature use --none`, the hook stops gating writes; the state files, protected paths, approved documents and secrets stay guarded.
-- **Branch later.** The documents are committed on the current branch. The feature branch `playbook/<slug>` is created when the build starts, after the `tasks` gate.
+- **Branch later.** The documents are committed on the current branch. The feature branch `playbook/<slug>` (or the name the `branchPrefix` / `branchTemplate` config gives it; `branch` in `playbook.js status --json`) is created when the build starts, after the `tasks` gate. Where a step below says `playbook/<slug>`, use that `branch`.
 
 ## 1. Start
 

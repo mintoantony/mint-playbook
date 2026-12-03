@@ -11,10 +11,11 @@ const { preflight } = require('../lib/cli/preflight');
 const { metrics } = require('../lib/cli/metrics');
 const { run, resume } = require('../lib/cli/run');
 const { tracker } = require('../lib/cli/tracker');
+const { sync } = require('../lib/cli/git');
 const relay = require('../lib/relay');
 const { policy } = require('../lib/cli/policy');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, sync };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t>        status [--json]         next [--json]',
@@ -22,8 +23,8 @@ const USAGE = [
   '  request|approve|reopen <gate>  reject <gate> <reason...>',
   '  approve-by-policy <gate>   record-verdict <gate> --file <report> [--sha <c>] [--reviewer <n>]   (runner only)',
   '  tasks validate   waves [--next] [--limit n] [--json]   progress   proof [--red]',
-  '  task start|set|add|lock-tests|check|scope ...',
-  '  suite baseline|check',
+  '  task start|set|add|lock-tests|check|scope|message|merge ...',
+  '  suite baseline|check   sync [--base <ref>]',
   '  config set <key> <value>   config get [<key>]',
   '  stop [reason]   (kill switch for headless runners)',
   '  risk [show [--json] | compute | check | propose [<L0-L3>] [--kind <kind>]]',

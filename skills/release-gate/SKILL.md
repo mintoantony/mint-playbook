@@ -9,6 +9,8 @@ You write the release notes, request the `release` gate and stop. The push and t
 
 This skill's base directory is shown when it loads. Run the CLI as `node "<skill base dir>/../../bin/playbook.js" <args>`; below, `playbook.js <args>` means that command. Run everything from the project root. Templates are in `<skill base dir>/templates/`.
 
+`playbook/<slug>` below is the default name of the feature branch. Use the `branch` that `playbook.js status --json` prints instead: a project's `branchPrefix` or `branchTemplate` config names it otherwise (for example `feature/<slug>`), and the git config key is then `branch.<that branch>.playbookBase`.
+
 ## 1. Orient
 
 1. Run `playbook.js next --json`. Note `feature` (the slug). `action` must be `write-release`; `rework` with `gate` `release` (the user rejected the notes: rewrite `release-notes.md` per `reason` in section 2, which commits it and runs `request release`); or `done` when the release gate is already approved (go to section 3). Anything else: tell the user what `next` says, run the `mint-playbook:playbook` skill and stop. A `playbook: ...` error: show it and stop.
