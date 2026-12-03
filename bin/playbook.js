@@ -19,6 +19,7 @@ const USAGE = [
   '  task start|set|add|lock-tests|check|scope ...',
   '  suite baseline|check',
   '  config set <key> <value>   config get [<key>]',
+  '  stop [reason]   (kill switch for headless runners)',
   '  risk [show [--json] | compute | check | propose [<L0-L3>] [--kind <kind>]]',
   '  evidence verify [--anchor <seq hash>] | head | show | summary | export',
   '  policy check',

@@ -3,6 +3,7 @@
 const path = require('node:path');
 const lib = (n) => require(path.join(__dirname, '..', 'lib', n));
 const hookio = lib('hookio.js');
+const headless = lib('headless.js');
 const guards = lib('guards.js');
 const paths = lib('paths.js');
 const state = lib('state.js');
@@ -52,6 +53,7 @@ function handler(input) {
 
   const read = tool === 'Read';
   if (st === 'corrupt') {
+    if (headless.isHeadless(mainRoot)) return hookio.deny(EVENT, 'playbook state is unreadable; a headless run fails closed');
     // State unreadable: only .playbook/** stays protected (spec 7.6).
     return !read && guards.underPlaybook(relMain, relWt)
       ? hookio.deny(EVENT, 'playbook state is unreadable; fix .playbook/state.json before changing .playbook/')

@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const lib = (n) => require(path.join(__dirname, '..', 'lib', n));
 const hookio = lib('hookio.js');
+const headless = lib('headless.js');
 const guards = lib('guards.js');
 const paths = lib('paths.js');
 const state = lib('state.js');
@@ -39,6 +40,7 @@ function handler(input) {
 
   const targets = writeTargets(command, input.tool_name);
   if (!targets.length) return null;
+  if (st === 'corrupt' && headless.isHeadless(mainRoot)) return hookio.deny(EVENT, 'playbook state is unreadable; a headless run fails closed');
   const inMainSession = !input.agent_id || sameDir(wtRoot, mainRoot);
   const slug = st === 'corrupt' ? null : st.activeFeature;
   let activeTask = !inMainSession ? safeJson(path.join(wtRoot, '.playbook', 'active-task.json'), null) : null;

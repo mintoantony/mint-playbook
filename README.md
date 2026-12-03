@@ -300,6 +300,26 @@ gate rules. `feature use <slug>` or `feature new <slug>` turns them back on. In 
 always-deny set (`.playbook/`, `release/approved-changes.json`, `playbook-policy.yaml`, exported `evidence.jsonl`, `protected` paths, approved
 documents), the secret guard (H4) and the test lock (H3) stay on.
 
+### Headless runs
+
+A runner (L3-8) marks an unattended `claude -p` run in two ways the agent cannot undo:
+
+- the `PLAYBOOK_HEADLESS=1` environment variable on the Claude process, which hooks inherit;
+- its own record, `.playbook/headless.json`.
+
+Either one turns on these rules for every PreToolUse hook:
+
+- **Fail closed.** A hook error, unreadable hook input or unreadable playbook state denies the
+  action, where an interactive session would allow it.
+- **Park, don't ask.** A hook result of `ask` (for example H7 for a staging release) becomes a
+  denial, and the item is recorded in `.playbook/parked.jsonl` for the runner to park.
+- **Kill switch.** While `.playbook/STOP` exists, every tool call of a headless run is denied.
+  `node <plugin>/bin/playbook.js stop [reason]` sets it; anyone may. Only a person removes it,
+  because agents are denied `.playbook/`. Interactive sessions are not affected.
+
+`status` shows when a run is headless, a STOP and the number of parked items. Claude Code's own
+permission prompts are the runner's to configure (L3-7).
+
 ### Enforcement strength
 
 The hooks guard an **honest agent**. They stop Claude from approving its own gates, writing code
