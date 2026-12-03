@@ -331,6 +331,100 @@ test('sync: needs the feature branch, a clean tree and a base', () => {
   } finally { clean(r.d); }
 });
 
+test('sync says when no test command is configured', () => {
+  const r = feature();
+  try {
+    r.g('checkout', '-q', 'main');
+    commit(r, 'c.txt', 'c\n', 'base moved');
+    r.g('checkout', '-q', r.branch);
+    const c = run(r.d, 'sync');
+    assert.strictEqual(c.code, 0, c.err);
+    assert.match(c.out, /no test command configured/);
+  } finally { clean(r.d); }
+});
+
+// ---- resume: task merged ----
+
+test('task merged answers per strategy, before and after task merge', () => {
+  for (const strategy of ['merge', 'squash', 'rebase']) {
+    const r = feature({ mergeStrategy: strategy });
+    try {
+      r.g('checkout', '-q', '-b', 't1');
+      commit(r, 'b.txt', 'b\n', 'feat(f): T1 One');
+      commit(r, 'test-one.txt', 't\n', 'feat(f): T1 One');
+      r.g('checkout', '-q', r.branch);
+      commit(r, 'other.txt', 'o\n', 'feat(f): T0 Boot');
+      const pre = r.g('rev-parse', 'HEAD');
+      let c = run(r.d, 'task', 'merged', 'T1', '--branch', 't1');
+      assert.strictEqual(c.code, 1, strategy);
+      assert.match(c.out, /not merged/, strategy);
+      ok(run(r.d, 'task', 'merge', 'T1', '--branch', 't1'));
+      c = run(r.d, 'task', 'merged', 'T1', '--branch', 't1');
+      assert.strictEqual(c.code, 0, `${strategy}: ${c.out}`);
+      assert.match(c.out, new RegExp(`merged at ${r.g('rev-parse', 'HEAD')} \\(before: ${pre}\\)`), strategy);
+      assert.strictEqual(run(r.d, 'task', 'merged', 'T1', '--branch', 'nope').code, 1, strategy);
+      // a retry branch with new work on the task's files is not merged yet
+      r.g('checkout', '-q', 't1');
+      commit(r, 'b.txt', 'b2\n', 'feat(f): T1 One');
+      r.g('checkout', '-q', r.branch);
+      c = run(r.d, 'task', 'merged', 'T1', '--branch', 't1');
+      assert.strictEqual(c.code, 1, `${strategy}: ${c.out}`);
+    } finally { clean(r.d); }
+  }
+});
+
+// ---- hooks ----
+
+test('task merge: a failing commit-msg hook fails the merge and restores the branch', () => {
+  for (const strategy of ['merge', 'squash']) {
+    const r = feature({ mergeStrategy: strategy });
+    try {
+      taskBranch(r, 't1', 'b.txt', 'b\n', 'feat(f): T1 One');
+      const hook = path.join(r.g('rev-parse', '--absolute-git-dir'), 'hooks', 'commit-msg');
+      fs.mkdirSync(path.dirname(hook), { recursive: true });
+      fs.writeFileSync(hook, '#!/bin/sh\necho hook says no >&2\nexit 1\n');
+      fs.chmodSync(hook, 0o755);
+      const pre = r.g('rev-parse', 'HEAD');
+      const c = run(r.d, 'task', 'merge', 'T1', '--branch', 't1');
+      assert.strictEqual(c.code, 1, strategy);
+      assert.match(c.err, /hook says no/, strategy);
+      assert.strictEqual(r.g('rev-parse', 'HEAD'), pre, strategy);
+      assert.strictEqual(r.g('status', '--porcelain', '--untracked-files=no'), '', strategy);
+      assert.ok(!fs.existsSync(path.join(r.d, 'b.txt')), strategy);
+    } finally { clean(r.d); }
+  }
+});
+
+// ---- new feature branches ----
+
+test('init and feature new refuse a feature branch that is the current or an existing branch', () => {
+  const { d, g } = repo();
+  try {
+    ok(run(d, 'config', 'set', 'branchPrefix', ''));
+    const c = run(d, 'init', 'main', '--title', 'M');
+    assert.strictEqual(c.code, 1);
+    assert.match(c.err, /branch main is the branch you are on/);
+    assert.ok(!fs.existsSync(path.join(d, '.playbook', 'state.json')));
+    ok(run(d, 'config', 'set', 'branchPrefix', 'playbook/'));
+    g('branch', 'playbook/taken');
+    assert.match(run(d, 'init', 'taken').err, /branch playbook\/taken already exists/);
+    ok(run(d, 'init', 'one'));
+    assert.match(run(d, 'feature', 'new', 'taken').err, /already exists/);
+    ok(run(d, 'config', 'set', 'branchTemplate', 'x/{key}-{slug}'));
+    ok(run(d, 'feature', 'new', 'two'));
+    ok(run(d, 'config', 'set', 'branchTemplate', 'x/{slug}'));
+    assert.match(run(d, 'feature', 'new', 'two').err, /already exists/); // same slug
+  } finally { clean(d); }
+});
+
+test('the headless relay refuses sync and task merge (they run hooks and the suite)', () => {
+  const relay = require('../lib/relay');
+  assert.match(relay.refusal(['sync']), /shell command/);
+  assert.match(relay.refusal(['task', 'merge', 'T1']), /task merge runs a shell command/);
+  assert.strictEqual(relay.refusal(['task', 'merged', 'T1']), null);
+  assert.strictEqual(relay.refusal(['task', 'message', 'T1']), null);
+});
+
 test('the plugin never passes --no-verify (lines that forbid it aside)', () => {
   const root = path.join(__dirname, '..');
   const flag = '--no-' + 'verify';

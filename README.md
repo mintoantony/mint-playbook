@@ -244,6 +244,15 @@ The playbook follows your team's git conventions through five config keys
   previous commit with a clean tree and exits 1; nothing is lost and nothing is half-merged.
   Resolve it by hand. Update the local base branch first (`git pull` on it) or pass
   `--base origin/main`. `run-tasks` offers `sync` when it finds that the base moved.
+  With `rebase`, `sync` rewrites the feature branch's commits: a feature branch you already
+  pushed then needs a force-push (`git push --force-with-lease`), so prefer `merge` for shared
+  branches. `sync` refuses to run in a headless stage, like `suite` and `task merge`.
+- **Resume.** `playbook.js task merged <id> --branch <b>` says whether a task branch is already in
+  the feature branch (merge: the branch tip is an ancestor; squash and rebase: commits with the
+  task's message and the task's owned files match the branch). `run-tasks` uses it after an
+  interrupted run so a task is never merged twice.
+- **New branch only.** `init` and `feature new` refuse a feature branch name that is the branch you
+  are on or an existing branch (for example an empty `branchPrefix` with the slug `main`).
 - **Hooks and signing.** Nothing in the playbook skips your git hooks.
   Builders never pass `--no-verify`, and never turn off signing.
   A failing hook or signature fails the task or the command, with its output.
