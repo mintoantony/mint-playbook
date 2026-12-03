@@ -87,6 +87,33 @@ How a gate works:
 
 Gate statuses are `pending`, `awaiting-approval`, `approved`, `rejected` and `stale`.
 
+**Risk tier.** Every feature has a risk tier, `L0` (lowest) to `L3`, and a kind (`feature`,
+`bugfix` or `maintenance`). Both live in `.playbook/state.json`, never in a document.
+
+- The intent step proposes the kind and, when needed, a higher tier with
+  `playbook.js risk propose [<tier>] --kind <kind>`. The kind is fixed once the `intent` gate is
+  approved.
+- The floor tier is computed from the feature branch's real diff against the commit the feature
+  started from (`startSha`, recorded in the state by `init` and `feature new`). Features created
+  before that fall back to `branch.playbook/<slug>.playbookBase`, and a base that is the branch
+  itself or ahead of it is refused. Once the branch has been seen, or a task is done, a missing
+  branch is an error.
+- The tier is recomputed when the `review` and `release` gates are requested and again when they
+  are approved: if it rose in between, the approval is refused until the gate is requested again.
+  `playbook.js risk compute` or `risk check` recompute it at any time.
+- A diff that touches a **control path** is at least `L2` and is marked never to auto-merge.
+  Control paths are CI workflows, hooks, `.claude/`, any `CLAUDE.md`, `.mcp.json`, `CODEOWNERS`,
+  `playbook-policy.yaml`, `release/approved-changes.json` and test or lint configuration. The full
+  list is `CONTROL_PATHS` in `lib/risk.js`.
+- The tier can be raised but never lowered through the CLI. A floor once computed stays, even if
+  the file is later reverted.
+- Each approval records the tier it was given at. If the tier later rises above it,
+  `risk check` exits with code 3 and the feature is flagged for a person until a person approves
+  the next gate at the new tier.
+
+Today every gate still needs a person, so the tier is information. The Level 3 roadmap (#23)
+lets a committed policy act on it.
+
 **Bootstrap proposals.** The `tasks` step drafts project files into `docs/playbook/<slug>/bootstrap/`:
 `CLAUDE.md`, `REVIEW.md`, `.gitattributes`, `.gitignore` entries and, only if you ask for them,
 evals and CI workflows. It merges with files that already exist and never overwrites them. You
@@ -144,7 +171,7 @@ blocks the agent from running `playbook.js approve|reject|reopen` through Bash.
 `bin/playbook.js` is the only writer of `.playbook/`. Skills call it, and you can call it too:
 
 ```
-node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get
+node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get | risk [check]
 ```
 
 `node <plugin>/bin/playbook.js` with no arguments prints the full usage.

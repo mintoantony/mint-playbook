@@ -55,7 +55,15 @@ Dispatch the `mint-playbook:intent-analyst` agent. Its prompt contains:
 
 Run the review loop in `<skill base dir>/../playbook/review-loop.md` with `type: intent`, the template from step 3, no upstream documents, and the transcript. A fresh `mint-playbook:doc-reviewer` reads the draft; fix what it finds (re-dispatch the intent-analyst for substantive fixes, ask the user one question at a time for "Needs user"), up to 3 rounds. It writes `docs/playbook/<slug>/reviews/intent.md`.
 
-## 5. Commit and request
+## 5. Classify, commit and request
+
+Record what kind of work this is and, when the intent shows it is riskier than routine work, a higher risk tier:
+
+```
+playbook.js risk propose [<L0|L1|L2|L3>] --kind <feature|bugfix|maintenance>
+```
+
+L0 is routine and low impact, L1 is ordinary product work, L2 touches security, data, money or shared infrastructure, and L3 could cause serious harm if it went wrong. Propose a tier only to raise it; the CLI refuses to lower one. Do not write the tier into `intent.md`: it lives in the playbook state, and the review and release requests recompute it from the real diff.
 
 ```
 git add docs/playbook/<slug>/intent.md docs/playbook/<slug>/reviews/intent.md && git commit -m "docs(<slug>): intent draft"

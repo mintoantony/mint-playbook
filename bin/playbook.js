@@ -5,8 +5,9 @@ const gates = require('../lib/cli/gates');
 const taskCmds = require('../lib/cli/tasks');
 const suiteCmds = require('../lib/cli/suite');
 const configCmds = require('../lib/cli/config');
+const { risk } = require('../lib/cli/risk');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t>        status [--json]         next [--json]',
@@ -16,6 +17,7 @@ const USAGE = [
   '  task start|set|add|lock-tests|check|scope ...',
   '  suite baseline|check',
   '  config set <key> <value>   config get [<key>]',
+  '  risk [show [--json] | compute | check | propose [<L0-L3>] [--kind <kind>]]',
   '  (all but init/feature accept --feature <slug>)',
 ].join('\n') + '\n';
 
