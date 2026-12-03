@@ -1,0 +1,183 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { main } = require('../bin/playbook');
+const relay = require('../lib/relay');
+
+const BIN = path.join(__dirname, '..', 'bin', 'playbook.js');
+const SANDBOX = {
+  sandbox: {
+    enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true,
+    filesystem: { denyWrite: ['.playbook/**', 'playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json'] },
+  },
+};
+
+// A stand-in for `claude -p`: it records how it was called and acts out STUB_MODE.
+const STUB = `
+const fs = require('fs'); const path = require('path'); const { spawnSync } = require('child_process');
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, headless: process.env.PLAYBOOK_HEADLESS, root: process.env.PLAYBOOK_HEADLESS_ROOT, relay: !!process.env.PLAYBOOK_RELAY }) + '\\n');
+const pb = (...a) => spawnSync(process.execPath, [process.env.STUB_BIN, ...a], { encoding: 'utf8' });
+const mode = process.env.STUB_MODE;
+const cost = Number(process.env.STUB_COST || '1');
+let result = 'ok';
+if (mode === 'intent') {
+  const slug = 'x';
+  fs.mkdirSync(path.join('docs', 'playbook', slug), { recursive: true });
+  fs.writeFileSync(path.join('docs', 'playbook', slug, 'intent.md'), 'intent');
+  const r = pb('request', 'intent', '--feature', slug);
+  result = 'requested: ' + r.status;
+} else if (mode === 'question') {
+  result = 'I need input.\\nQUESTION: Which database should it use?';
+} else if (mode === 'approve') {
+  const r = pb('approve', 'intent');
+  result = 'approve exit ' + r.status + ' ' + r.stderr.trim();
+}
+process.stdout.write(JSON.stringify({ result, total_cost_usd: cost, is_error: false }));
+`;
+
+function setup() {
+  const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-run-')));
+  const g = (...a) => execFileSync('git', a, { cwd: d, stdio: 'ignore' });
+  g('init', '-q', '-b', 'main');
+  g('config', 'user.email', 't@t');
+  g('config', 'user.name', 't');
+  fs.writeFileSync(path.join(d, 'README.md'), 'x\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'init');
+  const home = path.join(d, '..', `${path.basename(d)}-home`);
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  fs.mkdirSync(path.join(d, '.claude'));
+  fs.writeFileSync(path.join(d, '.claude', 'settings.json'), JSON.stringify(SANDBOX));
+  const stub = path.join(home, 'claude-stub.js');
+  fs.writeFileSync(stub, STUB);
+  const log = path.join(home, 'calls.jsonl');
+  const ctx = {
+    cwd: d, preflight: { home, platform: 'linux', managed: path.join(home, 'managed.json'), env: {}, exists: () => false },
+    claude: [process.execPath, stub],
+  };
+  const cli = (...argv) => {
+    let out = '';
+    let err = '';
+    const rc = main(['node', 'playbook', ...argv], { ...ctx, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } } });
+    return Promise.resolve(rc).then((code) => ({ code, out, err }));
+  };
+  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  const stage = (mode, cost = 1) => {
+    Object.assign(process.env, { STUB_LOG: log, STUB_BIN: BIN, STUB_MODE: mode, STUB_COST: String(cost) });
+  };
+  const st = () => JSON.parse(fs.readFileSync(path.join(d, '.playbook', 'state.json'), 'utf8'));
+  const done = () => { fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); };
+  return { d, cli, calls, stage, st, done };
+}
+
+async function withSetup(fn) {
+  const s = setup();
+  try {
+    assert.strictEqual((await s.cli('init', 'x', '--title', 'X')).code, 0);
+    await s.cli('config', 'set', 'maxRunUsd', '10');
+    await s.cli('config', 'set', 'maxStageUsd', '4');
+    await fn(s);
+  } finally { s.done(); }
+}
+
+test('run refuses to start when preflight fails', () => withSetup(async (s) => {
+  fs.rmSync(path.join(s.d, '.claude', 'settings.json'));
+  const r = await s.cli('run', '--once');
+  assert.strictEqual(r.code, 1);
+  assert.match(r.err, /may not start[\s\S]*sandbox\.enabled/);
+  assert.strictEqual(s.calls().length, 0);
+}));
+
+test('stages run in order through the relay; a human gate parks; approval resumes', () => withSetup(async (s) => {
+  s.stage('intent');
+  let r = await s.cli('run', '--once');
+  assert.strictEqual(r.code, 0, r.err);
+  const call = s.calls()[0];
+  assert.deepStrictEqual([call.headless, call.root, call.relay], ['1', s.d, true]);
+  assert.ok(call.args.includes('--max-budget-usd') && call.args[call.args.indexOf('--max-budget-usd') + 1] === '4');
+  assert.strictEqual(s.st().features.x.gates.intent.status, 'awaiting-approval', 'the relayed request reached the state');
+  // No policy file: the gate needs a person, so the feature parks and the run never waits.
+  r = await s.cli('run', '--once');
+  assert.match(r.out, /parked at gate intent/);
+  assert.match(s.st().features.x.parked.reason, /Gate intent needs a person/);
+  assert.match(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8'), /Gate intent needs a person/);
+  assert.match((await s.cli('status')).out, /needs a person \(parked\)/);
+  r = await s.cli('run', '--once');
+  assert.match(r.out, /nothing to do/);
+  // A person approves with the existing command; the next run continues at the spec.
+  assert.strictEqual((await s.cli('approve', 'intent')).code, 0);
+  assert.strictEqual(s.st().features.x.parked, null);
+  s.stage('nothing');
+  r = await s.cli('run', '--once');
+  assert.match(r.out, /gate spec/);
+  assert.match(s.calls()[1].args[1], /gate spec/);
+  assert.match(s.st().features.x.parked.reason, /No progress/);
+  assert.deepStrictEqual(fs.readdirSync(path.join(s.d, relay.DIR)).map((n) => fs.readFileSync(path.join(s.d, relay.DIR, n), 'utf8')), [], 'the relay is drained');
+  assert.match(fs.readFileSync(path.join(s.d, '.gitignore'), 'utf8'), /\.playbook-relay\//);
+}));
+
+test('a question parks the feature; resume records the answer and the next stage sees it', () => withSetup(async (s) => {
+  s.stage('question');
+  await s.cli('run', '--once');
+  assert.match(s.st().features.x.parked.reason, /^Question: Which database should it use\?/);
+  assert.strictEqual((await s.cli('resume', 'Postgres')).code, 0);
+  assert.match(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8'), /answer from a person\n\nPostgres/);
+  assert.strictEqual((await s.cli('resume', 'again')).code, 1, 'only a parked feature resumes');
+  s.stage('nothing');
+  await s.cli('run', '--once');
+  assert.match(s.calls()[1].args[1], /docs\/playbook\/x\/questions\.md/);
+}));
+
+test('the relay refuses a person\'s commands', () => withSetup(async (s) => {
+  s.stage('approve');
+  await s.cli('run', '--once');
+  const log = fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8');
+  assert.match(log, /No progress/);
+  assert.strictEqual(relay.refusal(['approve', 'intent']) !== null, true);
+  assert.strictEqual(relay.refusal(['config', 'set', 'maxRunUsd', '99']) !== null, true);
+  assert.strictEqual(relay.refusal(['resume', 'x']) !== null, true);
+  assert.strictEqual(relay.refusal(['task', 'set', 'T1', 'done']), null);
+  // The stub saw the refusal through the relay.
+  const served = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-relay-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'req-1.json'), JSON.stringify({ argv: ['reject', 'intent', 'no'], cwd: s.d }));
+    fs.writeFileSync(path.join(dir, 'req-2.json'), JSON.stringify({ argv: ['status'], cwd: os.tmpdir() }));
+    relay.serve(dir, (argv) => { served.push(argv); return { code: 0, out: '', err: '' }; }, (cwd) => cwd === s.d);
+    assert.deepStrictEqual(served, []);
+    assert.match(JSON.parse(fs.readFileSync(path.join(dir, 'res-1.json'), 'utf8')).err, /refused by the runner/);
+    assert.match(JSON.parse(fs.readFileSync(path.join(dir, 'res-2.json'), 'utf8')).err, /inside this repository/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}));
+
+test('the cost cap limits each stage and stops the run', () => withSetup(async (s) => {
+  await s.cli('config', 'set', 'maxRunUsd', '5');
+  await s.cli('feature', 'new', 'y', '--title', 'Y');
+  await s.cli('feature', 'new', 'z', '--title', 'Z');
+  s.stage('nothing', 4);
+  const r = await s.cli('run', '--loop');
+  assert.strictEqual(r.code, 0, r.err);
+  const budget = (c) => c.args[c.args.indexOf('--max-budget-usd') + 1];
+  assert.deepStrictEqual(s.calls().map(budget), ['4', '1'], 'the second stage gets only what is left of the run cap');
+  assert.match(r.out, /cost cap reached: \$8\.00 of \$5; stopping/);
+  assert.strictEqual(s.st().features.z.parked, undefined, 'a cost stop parks nothing');
+  // --max-cost lowers the cap for one run, never raises it.
+  await s.cli('run', '--once', '--max-cost', '2');
+  await s.cli('resume', '--feature', 'z', 'go on');
+  await s.cli('run', '--once', '--max-cost', '20');
+  assert.deepStrictEqual(s.calls().slice(2).map(budget), ['2', '4']);
+  assert.strictEqual((await s.cli('run', '--once', '--loop')).code, 1);
+}));
+
+test('STOP ends the run before the next stage', () => withSetup(async (s) => {
+  await s.cli('stop', 'incident');
+  s.stage('nothing');
+  const r = await s.cli('run', '--loop');
+  assert.match(r.out, /stopped by \.playbook\/STOP: incident/);
+  assert.strictEqual(s.calls().length, 0);
+}));

@@ -301,7 +301,7 @@ Questions to you are always asked in the main session, because subagents cannot 
 | ID | Event / matcher | Behaviour |
 |---|---|---|
 | H0 | SessionStart | Adds the active feature, stage, pending or stale gates and the next step to the session. |
-| H1 | PreToolUse `Bash\|PowerShell` | Denies commands that run `node ... playbook.js approve`, `approve-by-policy`, `record-verdict`, `reject` or `reopen`. Mentions of the words (a commit message, a grep pattern) pass. |
+| H1 | PreToolUse `Bash\|PowerShell` | Denies commands that run `node ... playbook.js approve`, `approve-by-policy`, `record-verdict`, `reject`, `reopen` or `resume`, and `config set` of `maxRunUsd`, `maxStageUsd` or `protected`. Mentions of the words (a commit message, a grep pattern) pass. |
 | H2 | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` (shared entry, see below) | **Gate and ownership guard.** It always denies `.playbook/state.json`, `config.json` and `approvals/**`, `release/approved-changes.json` (the release manager edits it outside Claude), `playbook-policy.yaml` (a person edits it outside Claude), the configured `protected` paths, and approved (hash-locked) documents. Before the `tasks` gate it allows only `docs/playbook/**`. After it, a builder worktree may write only its task's `owns` and `shared` files, and the main session may write only `docs/playbook/**`. A builder is a subagent (its hook payload carries `agent_id`) working in a linked worktree; your own session in a linked worktree counts as the main session. These gate rules apply only while the active feature is in flight (see below). |
 | H3 | PreToolUse, shared entry with H2 | Test lock. For a bug-fix task, once the failing test is committed, it denies edits to that test: "fix the code, not the test". |
 | H4 | PreToolUse, shared entry with H2 | Secret guard. It denies content that looks like a key or token, and gives a best-effort deny when reading `.env*` or `secrets/**`. |
@@ -325,6 +325,47 @@ it, run `node <plugin>/bin/playbook.js feature use --none`: with no active featu
 gate rules. `feature use <slug>` or `feature new <slug>` turns them back on. In every case the
 always-deny set (`.playbook/`, `release/approved-changes.json`, `playbook-policy.yaml`, exported `evidence.jsonl`, `protected` paths, approved
 documents), the secret guard (H4) and the test lock (H3) stay on.
+
+### The headless runner
+
+`node <plugin>/bin/playbook.js run [--once|--loop] [--max-cost <usd>] [--settings <file>]` runs
+the playbook with no person in the session. It never waits for input:
+
+- **Preflight.** It refuses to start unless `preflight` passes: the sandbox, the deny rules and
+  the cost caps.
+- **One step at a time.** It takes the first feature in flight that is not parked, and runs its
+  next step as one fresh `claude -p` session.
+  - Each session's `--max-budget-usd` is `maxStageUsd`, or what is left of `maxRunUsd` if that is
+    less.
+  - When the run cap is used up, the run stops.
+  - `--max-cost` can lower the run cap for one run, never raise it.
+- **Gates.** At a gate awaiting approval, it calls `approve-by-policy`. If the policy does not
+  allow the gate, the feature is parked.
+- **Parking.** A feature is also parked when a stage:
+  - ends with `QUESTION: <text>`;
+  - hits a hook that would ask a person;
+  - fails;
+  - changes nothing in the playbook state.
+
+  Parking records the reason in the state and in `docs/playbook/<slug>/questions.md`, and
+  `status` shows it.
+- **Resuming.** A person answers with `approve`, `reject` or `reopen` on the gate, or with
+  `playbook.js resume [--feature <slug>] <answer>`. The answer goes into `questions.md`, and the
+  next stage is told to read it. Agents are denied `resume`.
+- **Without flags,** it runs one step; `--once` says so explicitly. With `--loop`, it keeps going
+  until every feature is done or parked, the cost cap is reached, or `.playbook/STOP` is set.
+
+**The state relay.** Inside a stage, the sandbox denies `.playbook/`, so `playbook.js` cannot
+write state itself.
+
+- It drops each command in `.playbook-relay/` (git-ignored) and waits for an answer.
+- The runner, outside the sandbox, executes the command and answers.
+- The skills work unchanged.
+- The runner refuses these commands from a stage:
+  - `approve`, `approve-by-policy`, `reject`, `reopen`, `record-verdict`, `resume`, `run` and
+    `preflight`;
+  - `config set` of the cost caps or `protected`;
+  - any command whose cwd is outside the repository.
 
 ### Headless runs
 
@@ -493,15 +534,17 @@ claude plugin validate D:/mint-playbook
 
 - **Cost of one long session.** Running every document step in one session makes the context
   grow. In the smoke test, each later document step cost $1.3 to $1.8. Start a new session
-  between stages and run `/mint-playbook:playbook` to resume; the state carries over. The build
+  between stages and run `/mint-playbook:playbook` to resume; the state carries over. The
+  headless runner (`playbook.js run`) does this for you: one fresh session per stage. The build
   is the expensive stage. For a five-task CSV CLI, `/mint-playbook:build` plus the review that
   followed it cost about $8.8: 6 builders, 4 verifier runs, two rounds of review and one fix
   task. The session goes straight from build into review, so expect that cost to include the
   review.
-- **Headless approval.** In `claude -p`, `/mint-playbook:approve <gate>` approves the gate, and
-  then the model tries to continue the playbook in the same run. With a low `--max-turns` the run
-  ends with `error_max_turns`, but the approval is already recorded. Check it with
-  `playbook.js status`.
+- **Approving inside `claude -p`.** If a person types `/mint-playbook:approve <gate>` in a
+  `claude -p` run, the model then tries to continue the playbook in the same run. With a low
+  `--max-turns` that run can end with `error_max_turns`, after the approval is recorded. For
+  unattended work, use `playbook.js run` instead. It never approves a gate inside a stage, and it
+  ends each stage on its own.
 - **Hook denials are labelled "hook error".** Claude Code shows a PreToolUse deny as
   `PreToolUse:Write hook error: <reason>`. This is a deliberate deny, not a crash.
 - **The hooks are not a security boundary.** See [Enforcement strength](#enforcement-strength).
