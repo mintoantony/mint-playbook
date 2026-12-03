@@ -168,10 +168,35 @@ nothing auto-merges.** An invalid file counts as no file until it is fixed.
 - `node <plugin>/bin/playbook.js policy check` validates the file and prints what each tier
   allows. It exits non-zero when the file is invalid.
 
-The policy engine is in place; approving gates with it is the job of the runner (L3-3, #10).
+**Policy approvals** are made by the runner, never by an agent:
 
-Today every gate still needs a person, so the tier is information. The Level 3 roadmap (#23)
-lets a committed policy act on it.
+1. The runner saves each reviewer's own report with
+   `playbook.js record-verdict <gate> --file <report>`, adding `--sha <commit>` for `review` and
+   `release`: the commit the reviewer saw, which must still be the tip of the feature branch.
+   - The format is read from the report's first line: `Verdict:` for the doc-reviewer, and
+     `Reviewer report:` or `Security report:` for code review. Anything else is refused.
+   - The verdict goes to `.playbook/reviews/`, tied to the hash of the document awaiting approval.
+     For `review` and `release` it is also tied to the commit at the tip of the feature branch.
+   - A verdict that an agent writes under `docs/playbook/` is never read.
+2. `playbook.js approve-by-policy <gate>` approves only when all of these hold:
+   - the gate is awaiting approval;
+   - the policy **on the remote default branch**, read where the feature's recorded start commit
+     meets `origin/HEAD` (or `origin/main` or `origin/master`), allows the gate at the feature's
+     tier, and so does the policy at the current tip of that branch (a policy tightened
+     after the feature started applies at once). A policy committed only locally, on the feature branch or before `feature new`,
+     never grants anything. With no remote default branch, every gate is a person's. The
+     runner fetches before it approves, so the remote-tracking refs are fresh;
+   - every verdict the gate needs is clean, for this exact document and, for code gates, the
+     current branch tip:
+     - `review` needs both the code reviewer's and the security reviewer's verdicts;
+     - every other gate needs the doc-reviewer's;
+     - clean means no Critical, Important or Needs user finding, and, for code review, no
+       uncovered requirement;
+   - no "risk rose" flag is waiting for a person.
+
+The approval records `by: policy:playbook-policy.yaml@<start commit>`. H1 denies both commands
+through Bash and PowerShell. A production release still needs the `release` gate approved by a
+person (H7).
 
 **Bootstrap proposals.** The `tasks` step drafts project files into `docs/playbook/<slug>/bootstrap/`:
 `CLAUDE.md`, `REVIEW.md`, `.gitattributes`, `.gitignore` entries and, only if you ask for them,
@@ -276,12 +301,12 @@ Questions to you are always asked in the main session, because subagents cannot 
 | ID | Event / matcher | Behaviour |
 |---|---|---|
 | H0 | SessionStart | Adds the active feature, stage, pending or stale gates and the next step to the session. |
-| H1 | PreToolUse `Bash\|PowerShell` | Denies commands that run `node ... playbook.js approve`, `reject` or `reopen`. Mentions of the words (a commit message, a grep pattern) pass. |
+| H1 | PreToolUse `Bash\|PowerShell` | Denies commands that run `node ... playbook.js approve`, `approve-by-policy`, `record-verdict`, `reject` or `reopen`. Mentions of the words (a commit message, a grep pattern) pass. |
 | H2 | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` (shared entry, see below) | **Gate and ownership guard.** It always denies `.playbook/state.json`, `config.json` and `approvals/**`, `release/approved-changes.json` (the release manager edits it outside Claude), `playbook-policy.yaml` (a person edits it outside Claude), the configured `protected` paths, and approved (hash-locked) documents. Before the `tasks` gate it allows only `docs/playbook/**`. After it, a builder worktree may write only its task's `owns` and `shared` files, and the main session may write only `docs/playbook/**`. A builder is a subagent (its hook payload carries `agent_id`) working in a linked worktree; your own session in a linked worktree counts as the main session. These gate rules apply only while the active feature is in flight (see below). |
 | H3 | PreToolUse, shared entry with H2 | Test lock. For a bug-fix task, once the failing test is committed, it denies edits to that test: "fix the code, not the test". |
 | H4 | PreToolUse, shared entry with H2 | Secret guard. It denies content that looks like a key or token, and gives a best-effort deny when reading `.env*` or `secrets/**`. |
 | H5 | PostToolUse `Edit\|Write\|MultiEdit` | Runs the configured `lint` on the changed file only (not on files outside the worktree or under `docs/playbook/`). If lint fails, Claude gets the output and fixes it. It also records the last edit time for H8. |
-| H7 | PreToolUse `mcp__.*deploy.*__release` | Release gate. Dev is allowed and staging asks you. Prod is denied unless the `review` and `release` gates are approved and `release/approved-changes.json` lists a ticket that matches the version. |
+| H7 | PreToolUse `mcp__.*deploy.*__release` | Release gate. Dev is allowed and staging asks you. Prod is denied unless the `review` and `release` gates are approved, the last `release` approval was made by a person (not a policy), and `release/approved-changes.json` lists a ticket that matches the version. |
 | H8 | SubagentStop | A builder cannot stop until a passing proof run (`playbook.js proof`) is recorded after its last edit. |
 | H9 | PreToolUse `Bash\|PowerShell` | **Shell write guard.** It applies H2's always-deny set, H3's test lock and H2's gate and ownership rules to the files a shell command writes. It covers redirects (`>`, `>>`, `&>`, `>&`), `tee`, `cp`, `mv`, `rm`, `touch`, `truncate`, `sed -i`, `perl -i`, `dd of=`, `find -delete`, the PowerShell `Set-Content`, `Add-Content`, `Out-File`, `New-Item`, `Remove-Item`, `Copy-Item`, `Move-Item` and `Rename-Item` cmdlets and their aliases, and `[IO.File]::Write*`/`Append*`. Text in quotes, PowerShell here-strings, comments and heredoc bodies is not a command, so commit messages pass. Git Bash paths (`/d/repo/...`) are read as Windows paths. Paths outside the repository and under `.git/` pass, and creating a directory is not checked. It is **best effort**: a path in a variable or a substitution is not resolved (only a command that names `.playbook` is then denied), and writes made through `xargs`, `eval`, interpreters (`node -e`, `python -c`) or `git` itself are not seen. The sandbox is the boundary. |
 
