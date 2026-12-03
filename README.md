@@ -379,6 +379,51 @@ these:
   project and plugin hook, including this plugin's H0 to H8, so the gates are no longer
   enforced. The example sets it to `false`; set it to `true` only if you also deploy the plugin's
   hooks as managed hooks.
+- **The headless profile**, for unattended runs. The hooks are best effort against Bash, so a
+  headless run depends on the sandbox instead. `node <plugin>/bin/playbook.js preflight` refuses a
+  run (exit 1) unless all of these hold:
+  - the effective settings turn the sandbox on with no way out, and `excludedCommands` is empty;
+  - `denyWrite` covers `.playbook/`, the policy file, `release/approved-changes.json`, the
+    evidence exports, the project's `.claude/settings.json` and `.claude/settings.local.json`,
+    and every `protected` glob;
+  - `maxRunUsd` and `maxStageUsd` are set.
+
+  **Where the settings come from.**
+  - It reads these settings, highest precedence first: managed, the runner's `--settings <file>`,
+    project local, project, and user (under `CLAUDE_CONFIG_DIR` when it is set).
+  - It combines `denyWrite` across all of them.
+  - Relative paths count only in the project's own files. In managed or user settings, use
+    absolute paths.
+  - It records what it found in `.playbook/preflight.json`.
+
+  Put this in the project's `.claude/settings.json`:
+
+  ```json
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true,
+    "filesystem": {
+      "denyWrite": [".playbook/**", "playbook-policy.yaml", "release/approved-changes.json",
+                    "docs/playbook/*/evidence.jsonl", ".claude/settings.json",
+                    ".claude/settings.local.json"]
+    }
+  }
+  ```
+
+  **Limits.**
+  - The sandbox covers Bash only. Edit, Write and MCP tools stay with the hooks and permission
+    rules.
+  - Inside the sandbox, the agent's own `playbook.js` calls cannot write `.playbook/` either, so
+    the runner (L3-8) makes those calls outside Claude.
+  - **Not read by `preflight`:**
+    - managed `managed-settings.d/` drop-ins;
+    - server-managed or registry policy;
+    - settings given on the command line in any way other than `--settings`.
+  - Whether the Linux sandbox enforces a glob entry such as `docs/playbook/*/evidence.jsonl` is
+    not verified. A directory entry is the safe choice where it fits.
+  - Claude Code runs commands unsandboxed on native Windows, so headless runs need WSL2, Linux or
+    macOS.
 - **Branch protection and code-owner review** on the pull request, so nothing reaches the main
   branch without a human review.
 
@@ -395,6 +440,8 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
 | `lint` | `null` | Per-file lint command for H5. `{file}` is replaced by the worktree-relative path in double quotes; without it, the path is added at the end. A path with shell-special characters is never put in the command (lint is skipped with a note). The absolute path is always in the `PLAYBOOK_FILE` environment variable; a command that uses `PLAYBOOK_FILE` and no `{file}` gets nothing appended. |
 | `format` | `null` | Formatter that runs once at the end of a task. |
 | `testReport` | `null` | Path to a JUnit, TAP or JSON report. Failing test IDs are read from it for the baseline. Without it, the failure count is used. |
+| `maxRunUsd` | none | Cost cap for one headless run, in dollars. Required by `preflight`. The runner passes it as `--max-budget-usd`. |
+| `maxStageUsd` | none | Cost cap for one stage of a headless run, in dollars. Required by `preflight`; it may not exceed `maxRunUsd`. |
 | `protected` | `[]` | Comma-separated globs that no agent may edit, for example `migrations/**,.github/**`. |
 
 ## Templates
