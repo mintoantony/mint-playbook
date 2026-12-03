@@ -11,10 +11,11 @@ const guards = require('../lib/guards');
 const root = path.join(__dirname, '..');
 const sh = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
 
-const st = (review, release) => {
+const st = (review, release, by = 'human') => {
   const f = state.newFeature('x', 'X');
   f.gates.review.status = review;
   f.gates.release.status = release;
+  if (release === 'approved') f.approvals.push({ gate: 'release', hash: 'sha256:x', at: '2026-01-01T00:00:00.000Z', by, tier: 'L0' });
   return { version: 1, activeFeature: 'x', features: { x: f } };
 };
 const dec = (toolName, toolInput, o = {}) => guards.decideRelease({
@@ -41,6 +42,19 @@ test('decideRelease prod denies when gates not approved', () => {
   const r = dec('mcp__deploy-prod__release', { version: '1', ticket: 'T-1' }, { state: st('approved', 'pending'), ac: [{ ticket: 'T-1', version: '1' }] });
   assert.strictEqual(r.decision, 'deny');
   assert.match(r.reason, /review and release gates approved first \(current: review approved, release pending\)/);
+});
+test('decideRelease prod denies a release gate approved by policy, even with a ticket', () => {
+  const ac = [{ ticket: 'T-1', version: '1' }];
+  const r = dec('mcp__deploy-prod__release', { version: '1', ticket: 'T-1' }, { state: st('approved', 'approved', 'policy:playbook-policy.yaml@abc'), ac });
+  assert.strictEqual(r.decision, 'deny');
+  assert.match(r.reason, /approved by a person \(it was approved by policy:playbook-policy\.yaml@abc\)/);
+  // A later human approval (after a reopen) is what counts.
+  const s2 = st('approved', 'approved', 'policy:p@1');
+  s2.features.x.approvals.push({ gate: 'release', by: 'human' });
+  assert.strictEqual(dec('mcp__deploy-prod__release', { version: '1', ticket: 'T-1' }, { state: s2, ac }).decision, 'allow');
+  const s3 = st('approved', 'approved');
+  s3.features.x.approvals = [];
+  assert.match(dec('mcp__deploy-prod__release', { version: '1', ticket: 'T-1' }, { state: s3, ac }).reason, /approved by nobody/);
 });
 test('decideRelease prod denies on version mismatch', () => {
   const r = dec('mcp__deploy-prod__release', { version: '2', ticket: 'T-1' }, { ac: [{ ticket: 'T-1', version: '1' }] });
