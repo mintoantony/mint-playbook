@@ -50,10 +50,12 @@ Only when `playbook.js status --json` shows the `release` gate `approved`. Other
 2. `gh auth status`: non-zero means gh is missing or not logged in.
 3. Both fine: run `gh pr view playbook/<slug> --json url`. When a PR exists, report its URL; if the local branch is ahead of `origin/playbook/<slug>`, ask once and run only `git push`; do not create a second PR. Otherwise ask the user one question, "Push `playbook/<slug>` to `origin` and open a pull request against `<base>`?", with yes recommended. On yes:
    ```
+   git add docs/playbook/<slug>/evidence.jsonl && { git diff --cached --quiet || git commit -m "docs(<slug>): evidence ledger"; }
    git push -u origin playbook/<slug>
-   gh pr create --base <base> --head playbook/<slug> --title '<feature title>' --body-file docs/playbook/<slug>/release-notes.md
+   { cat docs/playbook/<slug>/release-notes.md; echo; node <plugin>/bin/playbook.js evidence summary; } > "$(git rev-parse --git-dir)/playbook-pr-body.md"
+   gh pr create --base <base> --head playbook/<slug> --title '<feature title>' --body-file "$(git rev-parse --git-dir)/playbook-pr-body.md"
    ```
-   The title is free text in a shell line: single-quote it and escape an embedded single quote as `'\''`. Report the PR URL `gh` prints.
+   Approving `release` exported the evidence ledger to `docs/playbook/<slug>/evidence.jsonl` (read-only); commit it as it is, never edit it. The PR body is the release notes plus the evidence summary. The title is free text in a shell line: single-quote it and escape an embedded single quote as `'\''`. Report the PR URL `gh` prints.
 4. Either check failed, or the user said no: do not push. Report that the work is on the local branch `playbook/<slug>` (commits ahead of `<base>`), say which check failed and how to fix it (`git remote add origin <url>`, `gh auth login`), and that the user can push later.
 
 Never push to `<base>`, never force push, never merge the PR. Code-owner approval on the PR is still required.

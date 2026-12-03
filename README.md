@@ -111,6 +111,31 @@ Gate statuses are `pending`, `awaiting-approval`, `approved`, `rejected` and `st
   `risk check` exits with code 3 and the feature is flagged for a person until a person approves
   the next gate at the new tier.
 
+### Evidence ledger
+
+Each feature has an append-only ledger at `.playbook/evidence/<slug>.jsonl`, written only by
+`playbook.js` (agents are always denied `.playbook/`). It records:
+
+- feature creation;
+- every gate request, approval (decider, tier and document hash), rejection and reopen;
+- every risk tier change;
+- every proof run (command, exit code, output hash);
+- every task merge or failure.
+
+Each record carries the hash of the one before it, and the feature's state keeps the head.
+
+- `playbook.js evidence verify` checks the chain. It replays the records against the state and
+  fails when a gate status, approval, done task or risk tier has no record.
+- A rewrite that recomputes every hash is caught only against an **anchor** kept outside the
+  agent's reach. `evidence head` prints `<count> <hash>`. The runner (L3-8) posts it as a PR or
+  issue comment, and `evidence verify --anchor "<count> <hash>"` checks that the anchored record
+  is still in the chain.
+- Approving `release` exports a read-only copy to `docs/playbook/<slug>/evidence.jsonl`. Agents
+  are always denied that path too. `evidence export` redoes the copy if it failed. `evidence summary` prints the Markdown that the release skill
+  adds to the pull request body.
+- A feature created before the ledger existed starts with a `snapshot` record of its state.
+- Review findings, merges into the base branch and deploys are recorded by the runner (L3-8 to
+  L3-11).
 ### Policy (playbook-policy.yaml)
 
 A committed `playbook-policy.yaml` at the repository root says which gates a policy may approve
@@ -205,7 +230,7 @@ blocks the agent from running `playbook.js approve|reject|reopen` through Bash.
 `bin/playbook.js` is the only writer of `.playbook/`. Skills call it, and you can call it too:
 
 ```
-node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get | risk [check] | policy check
+node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get | risk [check] | policy check | evidence verify
 ```
 
 `node <plugin>/bin/playbook.js` with no arguments prints the full usage.
@@ -272,7 +297,7 @@ gate is not approved, or some task is not done. When every gate is approved and 
 done, the main session can edit the project normally again. To leave a feature without finishing
 it, run `node <plugin>/bin/playbook.js feature use --none`: with no active feature there are no
 gate rules. `feature use <slug>` or `feature new <slug>` turns them back on. In every case the
-always-deny set (`.playbook/`, `release/approved-changes.json`, `playbook-policy.yaml`, `protected` paths, approved
+always-deny set (`.playbook/`, `release/approved-changes.json`, `playbook-policy.yaml`, exported `evidence.jsonl`, `protected` paths, approved
 documents), the secret guard (H4) and the test lock (H3) stay on.
 
 ### Enforcement strength
