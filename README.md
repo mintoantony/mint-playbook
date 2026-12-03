@@ -557,6 +557,25 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
 | `maxRunUsd` | none | Cost cap for one headless run, in dollars. Required by `preflight`. The runner passes it as `--max-budget-usd`. |
 | `maxStageUsd` | none | Cost cap for one stage of a headless run, in dollars. Required by `preflight`; it may not exceed `maxRunUsd`. |
 | `protected` | `[]` | Comma-separated globs that no agent may edit, for example `migrations/**,.github/**`. |
+| `tdd` | `bugfix` | `strict`, `bugfix` or `off`. See [TDD modes](#tdd-modes). |
+
+### TDD modes
+
+- **`bugfix`** (the default) is the earlier behaviour: only `kind: bugfix` tasks lock a failing
+  test first (`task lock-tests`, hook H3).
+- **`off`** behaves the same as `bugfix` for now.
+- **`strict`** makes every task go red, then green:
+  - `tasks validate` requires each task, except the bootstrap task, to name its test files in a
+    `tests:` list. The entries must be file paths, not globs, and must be covered by `owns`.
+  - `proof --red` runs the task's proof and records a red run. A run counts as red only when it
+    fails and its output names one of the test files. A run that is killed, a command that could
+    not run (exit 126 or 127), or output that never names the test counts as a crash, and nothing
+    is recorded.
+  - `task check` and the builder's stop hook pass only when a red run came before the last green
+    run and the named test files are byte for byte the same in both runs. Weakening a test after
+    the red run therefore fails the task.
+  - The mode is fixed when `task start` runs, in `.playbook/active-task.json`, which the builder
+    cannot edit.
 
 ## Templates
 

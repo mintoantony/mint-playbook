@@ -21,7 +21,7 @@ const USAGE = [
   '  feature new <slug> --title <t> feature use <slug> | --none',
   '  request|approve|reopen <gate>  reject <gate> <reason...>',
   '  approve-by-policy <gate>   record-verdict <gate> --file <report> [--sha <c>] [--reviewer <n>]   (runner only)',
-  '  tasks validate   waves [--next] [--limit n] [--json]   progress   proof',
+  '  tasks validate   waves [--next] [--limit n] [--json]   progress   proof [--red]',
   '  task start|set|add|lock-tests|check|scope ...',
   '  suite baseline|check',
   '  config set <key> <value>   config get [<key>]',
