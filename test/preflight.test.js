@@ -11,7 +11,7 @@ const { main } = require('../bin/playbook');
 const GOOD = {
   sandbox: {
     enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true,
-    filesystem: { denyWrite: ['.playbook/**', './playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl'] },
+    filesystem: { denyWrite: ['.playbook/**', './playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json'] },
   },
 };
 const CAPS = { maxRunUsd: 20, maxStageUsd: 5 };
@@ -23,7 +23,7 @@ function setup(settings, { local = null, config = CAPS } = {}) {
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
   if (settings) fs.writeFileSync(path.join(d, '.claude', 'settings.json'), JSON.stringify(settings));
   if (local) fs.writeFileSync(path.join(d, '.claude', 'settings.local.json'), JSON.stringify(local));
-  const opts = { home, platform: 'linux', files: [path.join(d, 'none.json'), ...pf.sources(d, { home }).slice(1)], env: {}, exists: () => false };
+  const opts = { home, platform: 'linux', managed: path.join(d, 'managed.json'), env: {}, exists: () => false };
   return { d, config, opts, done: () => fs.rmSync(d, { recursive: true, force: true }) };
 }
 function checkWith(settings, extra) {
@@ -64,7 +64,7 @@ test('the runner refuses without the deny rules, including protected globs', () 
     assert.match(pf.check(s.d, s.config, s.opts).problems.join('\n'), /does not cover: migrations\/\*\*/);
   } finally { s.done(); }
   // denyWrite lists from several files are combined; a whole-directory entry covers what is under it.
-  const split = { sandbox: { ...GOOD.sandbox, filesystem: { denyWrite: ['.playbook', 'docs/playbook'] } } };
+  const split = { sandbox: { ...GOOD.sandbox, filesystem: { denyWrite: ['.playbook', 'docs/playbook', '.claude'] } } };
   const r2 = checkWith(split, { local: { sandbox: { filesystem: { denyWrite: ['playbook-policy.yaml', 'release/**'] } } } });
   assert.deepStrictEqual(r2.problems, []);
 });
@@ -72,7 +72,7 @@ test('the runner refuses without the deny rules, including protected globs', () 
 test('an absolute denyWrite path inside the repository counts; one outside it does not', () => {
   const s = setup(null);
   try {
-    const settings = { sandbox: { ...GOOD.sandbox, filesystem: { denyWrite: [path.join(s.d, '.playbook'), path.join(os.tmpdir(), 'elsewhere'), 'playbook-policy.yaml', 'release/**', 'docs/**'] } } };
+    const settings = { sandbox: { ...GOOD.sandbox, filesystem: { denyWrite: [path.join(s.d, '.playbook'), path.join(os.tmpdir(), 'elsewhere'), 'playbook-policy.yaml', 'release/**', 'docs/**', '.claude/**'] } } };
     fs.writeFileSync(path.join(s.d, '.claude', 'settings.json'), JSON.stringify(settings));
     assert.deepStrictEqual(pf.check(s.d, s.config, s.opts).problems, []);
   } finally { s.done(); }
@@ -124,4 +124,35 @@ test('H1 denies an agent changing the cost caps or protected paths', () => {
   }
   assert.strictEqual(guards.decideApprovalCommand('node bin/playbook.js config set test "npm test"'), null);
   assert.strictEqual(guards.decideApprovalCommand('node bin/playbook.js config get maxRunUsd'), null);
+});
+
+test('review fixes: near-miss entries, relative paths outside the project, excludedCommands, --settings', () => {
+  // An entry naming one file under a directory does not cover the directory.
+  assert.strictEqual(pf.covers('.playbook/x', '.playbook/**'), false);
+  assert.strictEqual(pf.covers('docs/playbook/x', 'docs/playbook/*/evidence.jsonl'), false);
+  assert.strictEqual(pf.covers('docs/playbook/*', 'docs/playbook/*/evidence.jsonl'), false);
+  assert.strictEqual(pf.covers('docs/playbook', 'docs/playbook/*/evidence.jsonl'), true);
+  const near = { sandbox: { ...GOOD.sandbox, filesystem: { denyWrite: ['.playbook/x', ...GOOD.sandbox.filesystem.denyWrite.slice(1)] } } };
+  const has = (problems, text) => assert.ok(problems.some((p) => p.includes(text)), `${text} in ${problems.join(' | ')}`);
+  has(checkWith(near).problems, 'does not cover: .playbook/**');
+  // Relative entries count only in the repository's own settings files.
+  const s = setup(null);
+  try {
+    fs.writeFileSync(path.join(s.opts.home, '.claude', 'settings.json'), JSON.stringify(GOOD));
+    has(pf.check(s.d, s.config, s.opts).problems, 'does not cover: .playbook/**');
+    // CLAUDE_CONFIG_DIR moves the user settings; managed settings outrank the project.
+    fs.writeFileSync(path.join(s.d, '.claude', 'settings.json'), JSON.stringify(GOOD));
+    assert.deepStrictEqual(pf.check(s.d, s.config, s.opts).problems, []);
+    const cfgDir = path.join(s.d, 'cfg');
+    fs.mkdirSync(cfgDir);
+    fs.writeFileSync(path.join(cfgDir, 'settings.json'), JSON.stringify({ sandbox: { excludedCommands: ['node *'] } }));
+    has(pf.check(s.d, s.config, { ...s.opts, env: { CLAUDE_CONFIG_DIR: cfgDir } }).problems, 'excludedCommands must be empty (they run outside the sandbox): node *');
+    fs.writeFileSync(s.opts.managed, JSON.stringify({ sandbox: { enabled: false } }));
+    has(pf.check(s.d, s.config, s.opts).problems, 'sandbox.enabled is not true');
+    fs.rmSync(s.opts.managed);
+    // The runner's --settings file outranks the project and must exist.
+    fs.writeFileSync(path.join(s.d, 'run.json'), JSON.stringify({ sandbox: { allowUnsandboxedCommands: true } }));
+    has(pf.check(s.d, s.config, { ...s.opts, settings: 'run.json' }).problems, 'allowUnsandboxedCommands must be false');
+    has(pf.check(s.d, s.config, { ...s.opts, settings: 'gone.json' }).problems, 'gone.json cannot be read');
+  } finally { s.done(); }
 });

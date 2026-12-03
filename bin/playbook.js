@@ -22,7 +22,7 @@ const USAGE = [
   '  config set <key> <value>   config get [<key>]',
   '  risk [show [--json] | compute | check | propose [<L0-L3>] [--kind <kind>]]',
   '  evidence verify [--anchor <seq hash>] | head | show | summary | export',
-  '  policy check   preflight [--json]',
+  '  policy check   preflight [--settings <file>] [--json]',
   '  (all but init/feature accept --feature <slug>)',
 ].join('\n') + '\n';
 

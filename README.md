@@ -324,14 +324,21 @@ these:
 - **The headless profile**, for unattended runs. The hooks are best effort against Bash, so a
   headless run depends on the sandbox instead. `node <plugin>/bin/playbook.js preflight` refuses a
   run (exit 1) unless all of these hold:
-  - the effective settings turn the sandbox on with no way out;
+  - the effective settings turn the sandbox on with no way out, and `excludedCommands` is empty;
   - `denyWrite` covers `.playbook/`, the policy file, `release/approved-changes.json`, the
-    evidence exports and every `protected` glob;
+    evidence exports, the project's `.claude/settings.json` and `.claude/settings.local.json`,
+    and every `protected` glob;
   - `maxRunUsd` and `maxStageUsd` are set.
 
-  It reads the managed, project-local, project and user settings in that order, and combines
-  `denyWrite` across all of them. It records what it found in `.playbook/preflight.json`. Add
-  this to the managed settings:
+  **Where the settings come from.**
+  - It reads these settings, highest precedence first: managed, the runner's `--settings <file>`,
+    project local, project, and user (under `CLAUDE_CONFIG_DIR` when it is set).
+  - It combines `denyWrite` across all of them.
+  - Relative paths count only in the project's own files. In managed or user settings, use
+    absolute paths.
+  - It records what it found in `.playbook/preflight.json`.
+
+  Put this in the project's `.claude/settings.json`:
 
   ```json
   "sandbox": {
@@ -340,13 +347,25 @@ these:
     "failIfUnavailable": true,
     "filesystem": {
       "denyWrite": [".playbook/**", "playbook-policy.yaml", "release/approved-changes.json",
-                    "docs/playbook/*/evidence.jsonl"]
+                    "docs/playbook/*/evidence.jsonl", ".claude/settings.json",
+                    ".claude/settings.local.json"]
     }
   }
   ```
 
-  Claude Code runs commands unsandboxed on native Windows, so headless runs need WSL2, Linux or
-  macOS.
+  **Limits.**
+  - The sandbox covers Bash only. Edit, Write and MCP tools stay with the hooks and permission
+    rules.
+  - Inside the sandbox, the agent's own `playbook.js` calls cannot write `.playbook/` either, so
+    the runner (L3-8) makes those calls outside Claude.
+  - **Not read by `preflight`:**
+    - managed `managed-settings.d/` drop-ins;
+    - server-managed or registry policy;
+    - settings given on the command line in any way other than `--settings`.
+  - Whether the Linux sandbox enforces a glob entry such as `docs/playbook/*/evidence.jsonl` is
+    not verified. A directory entry is the safe choice where it fits.
+  - Claude Code runs commands unsandboxed on native Windows, so headless runs need WSL2, Linux or
+    macOS.
 - **Branch protection and code-owner review** on the pull request, so nothing reaches the main
   branch without a human review.
 
