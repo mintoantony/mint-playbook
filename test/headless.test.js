@@ -133,6 +133,16 @@ test('a headless run without PLAYBOOK_HEADLESS_ROOT denies, even from a nested r
   assert.strictEqual(hook('headless-stop.js', rm, { PLAYBOOK_HEADLESS: '1' }).permissionDecision, 'deny');
 }));
 
+test('a linked worktree as PLAYBOOK_HEADLESS_ROOT still reads STOP from the main checkout', () => withRepo((d) => {
+  const wt = d + '-wt';
+  try {
+    execFileSync('git', ['worktree', 'add', '-q', wt], { cwd: d });
+    run(d, 'stop', 'halt');
+    const o = hook('headless-stop.js', { tool_name: 'Grep', cwd: wt, tool_input: {} }, HL(wt));
+    assert.match(o.permissionDecisionReason, /stopped .*halt/);
+  } finally { fs.rmSync(wt, { recursive: true, force: true }); }
+}));
+
 test('a headless run with no root and no repository denies', () => {
   const o = hook('headless-stop.js', { tool_name: 'Grep', cwd: os.tmpdir(), tool_input: {} }, { PLAYBOOK_HEADLESS: '1' });
   assert.strictEqual(o.permissionDecision, 'deny');
