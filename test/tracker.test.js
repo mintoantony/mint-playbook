@@ -123,7 +123,7 @@ test('tracker none changes nothing, and config only accepts known trackers', () 
     assert.match(s.cli(undefined, 'tracker', 'sync').out, /would create \(tracker none: nothing is sent\)/);
     assert.strictEqual(fs.existsSync(tr.mapFile(s.d)), false);
     assert.strictEqual(s.cli(undefined, 'config', 'set', 'tracker', 'none').code, 0);
-    assert.strictEqual(s.cli(undefined, 'config', 'set', 'tracker', 'jira').code, 1);
+    assert.strictEqual(s.cli(undefined, 'config', 'set', 'tracker', 'trello').code, 1);
     assert.strictEqual(s.cli(undefined, 'config', 'set', 'tracker.repo', 'o/r').code, 0);
     assert.strictEqual(s.cli(undefined, 'config', 'set', 'trackerx', 'o/r').code, 1);
     assert.deepStrictEqual(tr.requirements(s.d, 'x').map((r) => r.id), ['R1', 'R2']);
