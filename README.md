@@ -182,7 +182,8 @@ nothing auto-merges.** An invalid file counts as no file until it is fixed.
    - the gate is awaiting approval;
    - the policy **on the remote default branch**, read where the feature's recorded start commit
      meets `origin/HEAD` (or `origin/main` or `origin/master`), allows the gate at the feature's
-     tier. A policy committed only locally, on the feature branch or before `feature new`,
+     tier, and so does the policy at the current tip of that branch (a policy tightened
+     after the feature started applies at once). A policy committed only locally, on the feature branch or before `feature new`,
      never grants anything. With no remote default branch, every gate is a person's. The
      runner fetches before it approves, so the remote-tracking refs are fresh;
    - every verdict the gate needs is clean, for this exact document and, for code gates, the

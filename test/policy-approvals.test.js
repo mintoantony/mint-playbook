@@ -192,6 +192,18 @@ test('a policy committed locally before feature new does not count; no remote me
   });
 });
 
+test('a policy tightened on the remote branch after the feature started applies at once', () => withIntent((r) => {
+  run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
+  // Someone merges a stricter policy to main; the feature branched before it.
+  r.g('switch', '-q', '-c', 'tighten');
+  fs.writeFileSync(path.join(r.d, 'playbook-policy.yaml'), '- tier: L0\n  policy: [release]\n');
+  r.g('commit', '-q', '-am', 'tighten');
+  r.g('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  r.g('switch', '-q', 'main');
+  const c = run(r.d, 'approve-by-policy', 'intent');
+  assert.match(c.err, /not approved by policy \(at the tip of the remote default branch\): the policy leaves intent to a person/);
+}));
+
 test('a code verdict names the reviewed commit, which must still be the branch tip', () => withIntent((r) => {
   // Put the feature at the review gate directly (the earlier gates are not under test here).
   const dir = path.join(r.d, 'docs', 'playbook', 'x');
