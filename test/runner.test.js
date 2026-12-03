@@ -226,3 +226,11 @@ test('a hung stage is killed and parks; a failed or unreadable stage parks and c
   const budgets = s.calls().slice(2).map((c) => c.args[c.args.indexOf('--max-budget-usd') + 1]);
   assert.deepStrictEqual(budgets, ['4', '1']);
 }));
+
+test('task scope and risk refuse a git ref that would be read as an option', () => withSetup(async (s) => {
+  await s.cli('task', 'add', 'T1', '--owns', 'a.js').catch(() => {});
+  const r = await s.cli('task', 'scope', 'T1', '--base', '--output=a', '--branch', '/../.claude/settings.json');
+  assert.strictEqual(r.code, 1);
+  assert.ok(fs.existsSync(path.join(s.d, '.claude', 'settings.json')));
+  assert.match(JSON.parse(fs.readFileSync(path.join(s.d, '.claude', 'settings.json'), 'utf8')).sandbox ? 'kept' : '', /kept/);
+}));
