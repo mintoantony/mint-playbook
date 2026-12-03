@@ -8,9 +8,11 @@ const configCmds = require('../lib/cli/config');
 const { risk } = require('../lib/cli/risk');
 const { evidence } = require('../lib/cli/evidence');
 const { preflight } = require('../lib/cli/preflight');
+const { run, resume } = require('../lib/cli/run');
+const relay = require('../lib/relay');
 const { policy } = require('../lib/cli/policy');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk, policy, evidence, preflight };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk, policy, evidence, preflight, run, resume };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t>        status [--json]         next [--json]',
@@ -25,6 +27,7 @@ const USAGE = [
   '  risk [show [--json] | compute | check | propose [<L0-L3>] [--kind <kind>]]',
   '  evidence verify [--anchor <seq hash>] | head | show | summary | export',
   '  policy check   preflight [--settings <file>] [--json]',
+  '  run [--once|--loop] [--max-cost <usd>] [--settings <file>]   resume <answer...>',
   '  (all but init/feature accept --feature <slug>)',
 ].join('\n') + '\n';
 
@@ -34,6 +37,8 @@ function main(argv, ctx = {}) {
     stdout: ctx.stdout || process.stdout,
     stderr: ctx.stderr || process.stderr,
     preflight: ctx.preflight, // test seam: settings files, platform, home
+    claude: ctx.claude, // test seam: the claude command for run
+    stageTimeoutMs: ctx.stageTimeoutMs, // test seam: the stage timeout for run
   };
   const cmd = argv[2];
   if (!cmd || !Object.prototype.hasOwnProperty.call(COMMANDS, cmd)) {
@@ -42,17 +47,27 @@ function main(argv, ctx = {}) {
   }
   try {
     const rc = COMMANDS[cmd](argv.slice(3), io);
+    if (rc && typeof rc.then === 'function') return rc.then((c) => (typeof c === 'number' ? c : 0), (e) => fault(e, io));
     return typeof rc === 'number' ? rc : 0;
   } catch (e) {
-    if (e && e.name === 'StoreError' && /state\.json$/.test(e.file || '')) {
-      io.stderr.write(`playbook: state unreadable at ${e.file}\n`);
-    } else {
-      io.stderr.write(`playbook: ${e && e.message ? e.message : e}\n`);
-    }
-    return 1;
+    return fault(e, io);
   }
 }
 
-if (require.main === module) process.exitCode = main(process.argv);
+function fault(e, io) {
+  if (e && e.name === 'StoreError' && /state\.json$/.test(e.file || '')) {
+    io.stderr.write(`playbook: state unreadable at ${e.file}\n`);
+  } else {
+    io.stderr.write(`playbook: ${e && e.message ? e.message : e}\n`);
+  }
+  return 1;
+}
+
+// In a headless stage the sandbox denies .playbook/, so the runner executes the command.
+if (require.main === module) {
+  const dir = process.env[relay.ENV];
+  const rc = dir ? relay.send(dir, process.argv.slice(2), process.cwd(), process) : main(process.argv);
+  Promise.resolve(rc).then((c) => { process.exitCode = c; });
+}
 
 module.exports = { main };
