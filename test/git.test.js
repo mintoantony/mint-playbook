@@ -373,6 +373,49 @@ test('task merged answers per strategy, before and after task merge', () => {
   }
 });
 
+test('task merged after merge, revert, other task, retry: AT newest, BEFORE the latest run only; reverted is not merged', () => {
+  for (const strategy of ['squash', 'rebase']) {
+    const r = feature({ mergeStrategy: strategy });
+    try {
+      const attempt = (name, text) => {
+        r.g('checkout', '-q', '-b', name);
+        commit(r, 'b.txt', text, 'feat(f): T1 One');
+        commit(r, 'test-one.txt', text, 'feat(f): T1 One');
+        r.g('checkout', '-q', r.branch);
+      };
+      attempt('t1', 'first\n');
+      const pre1 = r.g('rev-parse', 'HEAD');
+      ok(run(r.d, 'task', 'merge', 'T1', '--branch', 't1'));
+      r.g('revert', '--no-edit', `${pre1}..HEAD`);
+      let c = run(r.d, 'task', 'merged', 'T1', '--branch', 't1');
+      assert.strictEqual(c.code, 1, `${strategy}: ${c.out}`);
+      assert.match(c.out, /reverted/, strategy);
+
+      taskBranch(r, 't2', 'c.txt', 'c\n', 'fix(f): T2 Two fix');
+      ok(run(r.d, 'task', 'merge', 'T2', '--branch', 't2'));
+      attempt('t1b', 'second\n');
+      const pre2 = r.g('rev-parse', 'HEAD');
+      ok(run(r.d, 'task', 'merge', 'T1', '--branch', 't1b'));
+      c = run(r.d, 'task', 'merged', 'T1', '--branch', 't1b');
+      assert.strictEqual(c.code, 0, `${strategy}: ${c.out}`);
+      assert.match(c.out, new RegExp(`merged at ${r.g('rev-parse', 'HEAD')} \\(before: ${pre2}\\)`), strategy);
+    } finally { clean(r.d); }
+  }
+});
+
+test('task merged: a task that owns nothing cannot be told merged', () => {
+  const r = feature({ mergeStrategy: 'squash' });
+  try {
+    const file = path.join(r.d, 'docs', 'playbook', 'f', 'tasks.md');
+    fs.writeFileSync(file, TASKS.replace(/```\n$/, '- id: X1\n  title: Extra\n  owns: []\n  proof: node -e "process.exit(0)"\n```\n'));
+    taskBranch(r, 'x1', 'x.txt', 'x\n', 'feat(f): X1 Extra');
+    ok(run(r.d, 'task', 'merge', 'X1', '--branch', 'x1'));
+    const c = run(r.d, 'task', 'merged', 'X1', '--branch', 'x1');
+    assert.strictEqual(c.code, 1, c.out);
+    assert.match(c.out, /cannot tell: task owns nothing/);
+  } finally { clean(r.d); }
+});
+
 // ---- hooks ----
 
 test('task merge: a failing commit-msg hook fails the merge and restores the branch', () => {
