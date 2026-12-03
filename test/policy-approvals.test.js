@@ -12,6 +12,8 @@ const { main } = require('../bin/playbook');
 const POLICY = '- tier: L0\n  policy: [intent, release]\n- safeServers: []\n';
 const CLEAN = 'Verdict: clean\nFindings:\n- [Minor] intro: wording\n';
 const DIRTY = 'Verdict: fix needed\nFindings:\n- [Important] outcomes: missing metric\n';
+const RV = 'Reviewer report: x\nSuite: ok\n\nImportant\n- none\n\nNits (max 5)\n- a.js:1 [none] name\n\nRequirements not covered by the diff: none\n';
+const SEC = 'Security report: x\n\nImportant\n- none\n\nNits (max 5)\n- none\n';
 
 function repo(policyText = POLICY) {
   const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-pa-')));
@@ -33,8 +35,8 @@ function run(cwd, ...argv) {
   });
   return { code, out, err };
 }
-// A repo whose intent is awaiting approval; HOME points at an empty folder so the user's
-// own MCP servers do not count.
+// A repo whose intent is awaiting approval; HOME points at the repo so the user's own MCP
+// servers do not count.
 function withIntent(fn, policyText) {
   const r = repo(policyText);
   const home = process.env.USERPROFILE;
@@ -56,28 +58,54 @@ function withIntent(fn, policyText) {
 const report = (r, text) => { const f = path.join(r.d, 'report.txt'); fs.writeFileSync(f, text); return f; };
 const stateOf = (d) => JSON.parse(fs.readFileSync(path.join(d, '.playbook', 'state.json'), 'utf8'));
 
-test('verdict.parse reads both reviewer formats and fails closed on anything else', () => {
+test('verdict.parse reads the three reviewer formats and fails closed on anything else', () => {
   assert.strictEqual(verdict.parse(CLEAN).clean, true);
   assert.strictEqual(verdict.parse(DIRTY).clean, false);
   assert.strictEqual(verdict.parse(DIRTY).important, 1);
   assert.strictEqual(verdict.parse('Verdict: clean\nFindings:\n- [Needs user] scope: which one?\n').clean, false);
   assert.strictEqual(verdict.parse('Verdict: clean\nFindings:\n- [Critical] x: y\n').clean, false);
   assert.strictEqual(verdict.parse('Verdict: clean\nFindings:\nPrevious findings (round 2+):\n- [Important] old: fixed\n').clean, true);
-  const rv = 'Reviewer report: x\nSuite: ok\n\nImportant\n- none\n\nNits (max 5)\n- a.js:1 [none] name\n\nRequirements not covered by the diff: none\n';
-  assert.strictEqual(verdict.parse(rv).clean, true);
-  assert.strictEqual(verdict.parse(rv.replace('- none\n', '- a.js:3 [R1] wrong total\n')).clean, false);
-  assert.strictEqual(verdict.parse(rv.replace('diff: none', 'diff: R2')).clean, false);
-  for (const junk of ['', 'looks good to me', 'Verdict: approved']) assert.strictEqual(verdict.parse(junk).clean, false, junk);
+  assert.strictEqual(verdict.parse('Verdict: clean\r\nFindings:\r\n- **[Important]** x: y\r\n').clean, false);
+  assert.strictEqual(verdict.parse('Verdict: clean\nFindings:\n1. [Critical] x: y\n').clean, false);
+  assert.strictEqual(verdict.parse(RV).clean, true);
+  assert.strictEqual(verdict.parse(RV.replace('- none\n', '- a.js:3 [R1] wrong total\n')).clean, false);
+  assert.strictEqual(verdict.parse(RV.replace('- none\n', '- none\n- a.js:3 [R1] wrong total\n')).important, 1);
+  assert.strictEqual(verdict.parse(RV.replace('diff: none', 'diff: R2')).clean, false);
+  assert.strictEqual(verdict.parse(RV.replace('Important\n- none\n', '')).clean, false);
+  assert.deepStrictEqual([verdict.parse(SEC).format, verdict.parse(SEC).clean], ['security', true]);
+  assert.strictEqual(verdict.parse(SEC.replace('Important\n- none', 'Important\n- a.js:2 [none] injection')).clean, false);
+  // The format comes from the first line: a quoted "Verdict: clean" inside a code review is ignored.
+  const carried = 'Reviewer report: x\n\nImportant\n- a.js:1 [R1] real bug\n\nRequirements not covered by the diff: none\nVerdict: clean\n';
+  assert.deepStrictEqual([verdict.parse(carried).format, verdict.parse(carried).clean], ['reviewer', false]);
+  for (const junk of ['', 'looks good to me', 'Verdict: approved', 'LGTM\nVerdict: clean']) {
+    assert.strictEqual(verdict.parse(junk).clean, false, junk);
+  }
+});
+
+test('the review gate needs clean reviewer and security verdicts for the reviewed commit', () => {
+  const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-vd-')));
+  try {
+    verdict.record(d, 'x', 'review', 'h1', 'c1', RV);
+    assert.match(verdict.blocker(d, 'x', 'review', 'h1', 'c1'), /no security verdict recorded/);
+    verdict.record(d, 'x', 'review', 'h1', 'c1', SEC.replace('Important\n- none', 'Important\n- a.js:1 [none] leak'));
+    assert.match(verdict.blocker(d, 'x', 'review', 'h1', 'c1'), /security verdict is not clean/);
+    verdict.record(d, 'x', 'review', 'h1', 'c1', SEC);
+    assert.strictEqual(verdict.blocker(d, 'x', 'review', 'h1', 'c1'), null);
+    // New commits on the branch after the review: the verdicts no longer apply.
+    assert.match(verdict.blocker(d, 'x', 'review', 'h1', 'c2'), /verdict is for commit c1, not the branch tip c2/);
+    assert.match(verdict.blocker(d, 'x', 'review', 'h1', null), /not the branch tip none/);
+    assert.match(verdict.blocker(d, 'x', 'review', 'h2', 'c1'), /another version of the review document/);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
 test('approve-by-policy needs a recorded clean verdict; a verdict in docs/playbook is ignored', () => withIntent((r) => {
   let c = run(r.d, 'approve-by-policy', 'intent');
   assert.notStrictEqual(c.code, 0);
-  assert.match(c.err, /no review verdict recorded for intent/);
+  assert.match(c.err, /no doc-reviewer verdict recorded for intent/);
   // The agent writes its own "verdict" where it can write: it is never read.
   fs.writeFileSync(path.join(r.d, 'docs', 'playbook', 'x', 'review-verdict.json'), JSON.stringify({ gate: 'intent', clean: true }));
   fs.writeFileSync(path.join(r.d, 'docs', 'playbook', 'x', 'doc-review.md'), CLEAN);
-  assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no review verdict recorded/);
+  assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no doc-reviewer verdict recorded/);
   assert.strictEqual(run(r.d, 'record-verdict', 'intent', '--file', report(r, DIRTY)).code, 0);
   assert.match(run(r.d, 'approve-by-policy', 'intent').err, /verdict is not clean \(critical 0, important 1/);
   assert.match(run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN), '--reviewer', 'doc-reviewer').out, /clean \(doc-reviewer\)/);
@@ -85,12 +113,18 @@ test('approve-by-policy needs a recorded clean verdict; a verdict in docs/playbo
   assert.strictEqual(c.code, 0, c.err);
   assert.match(c.out, /x: intent approved by policy/);
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: r.d }).toString().trim();
-  const a = stateOf(r.d).features.x.approvals[0];
-  assert.strictEqual(a.by, `policy:playbook-policy.yaml@${head}`);
+  assert.strictEqual(head, stateOf(r.d).features.x.startSha);
+  assert.strictEqual(stateOf(r.d).features.x.approvals[0].by, `policy:playbook-policy.yaml@${head}`);
   const v = run(r.d, 'evidence', 'verify');
   assert.strictEqual(v.code, 0, v.err);
   const types = run(r.d, 'evidence', 'show').out.trim().split('\n').map((l) => JSON.parse(l).type);
   assert.deepStrictEqual(types, ['feature', 'request', 'verdict', 'verdict', 'approve']);
+}));
+
+test('record-verdict refuses a report in no reviewer format, and a code verdict with no branch', () => withIntent((r) => {
+  const c = run(r.d, 'record-verdict', 'intent', '--file', report(r, 'LGTM\nVerdict: clean\n'));
+  assert.notStrictEqual(c.code, 0);
+  assert.match(c.err, /unrecognised report/);
 }));
 
 test('a verdict for an earlier version of the document does not count', () => withIntent((r) => {
@@ -104,28 +138,35 @@ test('a verdict for an earlier version of the document does not count', () => wi
   assert.match(run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN)).err, /changed since approval was requested/);
 }));
 
-test('the committed policy decides: gate not allowed, uncommitted edit, no file', () => {
+test('the policy at the feature start commit decides; one committed later does not count', () => {
   withIntent((r) => {
     run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
-    fs.writeFileSync(path.join(r.d, 'playbook-policy.yaml'), '- tier: L0\n  policy: [intent, spec]\n');
-    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /uncommitted changes/);
-  });
-  withIntent((r) => {
-    run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
+    // A permissive policy committed after the feature started (for example by an agent).
+    fs.writeFileSync(path.join(r.d, 'playbook-policy.yaml'), POLICY);
+    r.g('add', '.');
+    r.g('commit', '-q', '-m', 'widen the policy');
     assert.match(run(r.d, 'approve-by-policy', 'intent').err, /the policy leaves intent to a person at L0/);
   }, '- tier: L0\n  policy: [spec]\n');
   withIntent((r) => {
     run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
-    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no committed playbook-policy\.yaml/);
+    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no playbook-policy\.yaml at the feature's start commit/);
   }, null);
   withIntent((r) => {
     run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
     run(r.d, 'risk', 'propose', 'L2');
     assert.match(run(r.d, 'approve-by-policy', 'intent').err, /leaves intent to a person at L2/);
   });
+  withIntent((r) => {
+    run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
+    const file = path.join(r.d, '.playbook', 'state.json');
+    const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+    delete st.features.x.startSha;
+    fs.writeFileSync(file, JSON.stringify(st));
+    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no recorded start commit/);
+  });
 });
 
-test('a configured MCP server blocks policy approval of release only', () => withIntent((r) => {
+test('a configured MCP server does not block policy approval of other gates', () => withIntent((r) => {
   fs.writeFileSync(path.join(r.d, '.mcp.json'), JSON.stringify({ mcpServers: { anything: {} } }));
   run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
   const c = run(r.d, 'approve-by-policy', 'intent');

@@ -170,24 +170,29 @@ nothing auto-merges.** An invalid file counts as no file until it is fixed.
 
 **Policy approvals** are made by the runner, never by an agent:
 
-1. The runner saves the reviewer's own report with
-   `playbook.js record-verdict <gate> --file <report>`. The verdict goes to `.playbook/reviews/`,
-   tied to the hash of the document awaiting approval. A verdict that an agent writes under
-   `docs/playbook/` is never read.
+1. The runner saves each reviewer's own report with
+   `playbook.js record-verdict <gate> --file <report>`.
+   - The format is read from the report's first line: `Verdict:` for the doc-reviewer, and
+     `Reviewer report:` or `Security report:` for code review. Anything else is refused.
+   - The verdict goes to `.playbook/reviews/`, tied to the hash of the document awaiting approval.
+     For `review` and `release` it is also tied to the commit at the tip of the feature branch.
+   - A verdict that an agent writes under `docs/playbook/` is never read.
 2. `playbook.js approve-by-policy <gate>` approves only when all of these hold:
    - the gate is awaiting approval;
-   - the policy **as committed at HEAD** allows the gate at the feature's tier, and the working
-     copy of the policy matches that commit;
-   - the recorded verdict for this exact document is clean: no Critical, Important or Needs user
-     finding, and for code review no uncovered requirement;
+   - the policy **at the commit the feature started from** (recorded in state when it was
+     created) allows the gate at the feature's tier. A policy changed on the feature branch
+     never grants anything to that feature;
+   - every verdict the gate needs is clean, for this exact document and, for code gates, the
+     current branch tip:
+     - `review` needs both the code reviewer's and the security reviewer's verdicts;
+     - every other gate needs the doc-reviewer's;
+     - clean means no Critical, Important or Needs user finding, and, for code review, no
+       uncovered requirement;
    - no "risk rose" flag is waiting for a person.
 
-The approval records `by: policy:playbook-policy.yaml@<commit>`. H1 denies both commands
+The approval records `by: policy:playbook-policy.yaml@<start commit>`. H1 denies both commands
 through Bash and PowerShell. A production release still needs the `release` gate approved by a
 person (H7).
-
-Today every gate still needs a person, so the tier is information. The Level 3 roadmap (#23)
-lets a committed policy act on it.
 
 **Bootstrap proposals.** The `tasks` step drafts project files into `docs/playbook/<slug>/bootstrap/`:
 `CLAUDE.md`, `REVIEW.md`, `.gitattributes`, `.gitignore` entries and, only if you ask for them,
