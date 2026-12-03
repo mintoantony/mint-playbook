@@ -7,9 +7,10 @@ const suiteCmds = require('../lib/cli/suite');
 const configCmds = require('../lib/cli/config');
 const { risk } = require('../lib/cli/risk');
 const { evidence } = require('../lib/cli/evidence');
+const { preflight } = require('../lib/cli/preflight');
 const { policy } = require('../lib/cli/policy');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk, policy, evidence };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk, policy, evidence, preflight };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t>        status [--json]         next [--json]',
@@ -21,7 +22,7 @@ const USAGE = [
   '  config set <key> <value>   config get [<key>]',
   '  risk [show [--json] | compute | check | propose [<L0-L3>] [--kind <kind>]]',
   '  evidence verify [--anchor <seq hash>] | head | show | summary | export',
-  '  policy check',
+  '  policy check   preflight [--json]',
   '  (all but init/feature accept --feature <slug>)',
 ].join('\n') + '\n';
 
@@ -30,6 +31,7 @@ function main(argv, ctx = {}) {
     cwd: ctx.cwd || process.cwd(),
     stdout: ctx.stdout || process.stdout,
     stderr: ctx.stderr || process.stderr,
+    preflight: ctx.preflight, // test seam: settings files, platform, home
   };
   const cmd = argv[2];
   if (!cmd || !Object.prototype.hasOwnProperty.call(COMMANDS, cmd)) {

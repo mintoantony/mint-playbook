@@ -321,6 +321,32 @@ these:
   project and plugin hook, including this plugin's H0 to H8, so the gates are no longer
   enforced. The example sets it to `false`; set it to `true` only if you also deploy the plugin's
   hooks as managed hooks.
+- **The headless profile**, for unattended runs. The hooks are best effort against Bash, so a
+  headless run depends on the sandbox instead. `node <plugin>/bin/playbook.js preflight` refuses a
+  run (exit 1) unless all of these hold:
+  - the effective settings turn the sandbox on with no way out;
+  - `denyWrite` covers `.playbook/`, the policy file, `release/approved-changes.json`, the
+    evidence exports and every `protected` glob;
+  - `maxRunUsd` and `maxStageUsd` are set.
+
+  It reads the managed, project-local, project and user settings in that order, and combines
+  `denyWrite` across all of them. It records what it found in `.playbook/preflight.json`. Add
+  this to the managed settings:
+
+  ```json
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true,
+    "filesystem": {
+      "denyWrite": [".playbook/**", "playbook-policy.yaml", "release/approved-changes.json",
+                    "docs/playbook/*/evidence.jsonl"]
+    }
+  }
+  ```
+
+  Claude Code runs commands unsandboxed on native Windows, so headless runs need WSL2, Linux or
+  macOS.
 - **Branch protection and code-owner review** on the pull request, so nothing reaches the main
   branch without a human review.
 
@@ -337,6 +363,8 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
 | `lint` | `null` | Per-file lint command for H5. `{file}` is replaced by the worktree-relative path in double quotes; without it, the path is added at the end. A path with shell-special characters is never put in the command (lint is skipped with a note). The absolute path is always in the `PLAYBOOK_FILE` environment variable; a command that uses `PLAYBOOK_FILE` and no `{file}` gets nothing appended. |
 | `format` | `null` | Formatter that runs once at the end of a task. |
 | `testReport` | `null` | Path to a JUnit, TAP or JSON report. Failing test IDs are read from it for the baseline. Without it, the failure count is used. |
+| `maxRunUsd` | none | Cost cap for one headless run, in dollars. Required by `preflight`. The runner passes it as `--max-budget-usd`. |
+| `maxStageUsd` | none | Cost cap for one stage of a headless run, in dollars. Required by `preflight`; it may not exceed `maxRunUsd`. |
 | `protected` | `[]` | Comma-separated globs that no agent may edit, for example `migrations/**,.github/**`. |
 
 ## Templates
