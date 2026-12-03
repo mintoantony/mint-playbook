@@ -509,8 +509,8 @@ Skills never talk to a tracker. The CLI calls one small adapter, and other track
 behind it: GitHub (#4), JIRA (#5) and more (#6).
 
 - **Choosing a tracker.** `config set tracker <name>` picks the adapter. The default is `none`, where every call
-  is a no-op, so a project without a tracker behaves exactly as before. The adapters are `none`
-  and `github`; `config set` refuses names that do not exist yet. Adapter options are keys such as
+  is a no-op, so a project without a tracker behaves exactly as before. The adapters are `none`,
+  `github` and `jira`; `config set` refuses names that do not exist yet. Adapter options are keys such as
   `config set tracker.repo owner/name` or `tracker.project KEY`.
 - **GitHub** (`config set tracker github`, optional `tracker.repo owner/name`; otherwise the
   checkout's own repository). It works through the `gh` CLI and its login (`gh auth login`):
@@ -522,6 +522,33 @@ behind it: GitHub (#4), JIRA (#5) and more (#6).
 
   If `gh` is missing or logged out, every call fails with a clear message and goes to
   `tracker pending`. The playbook carries on.
+- **JIRA** (`config set tracker jira` and `config set tracker.project PROJ`). It uses the JIRA
+  REST API v2. Credentials come only from the environment, never from config:
+  - **Cloud:** `JIRA_BASE_URL=https://<site>.atlassian.net`, `JIRA_EMAIL` and `JIRA_API_TOKEN`
+    (an API token from id.atlassian.com, sent as basic auth);
+  - **Data Center:** `JIRA_BASE_URL=https://jira.example.com` (with any context path) and
+    `JIRA_PAT` (a personal access token, sent as a bearer token). Set `tracker.epicLink` to the
+    Epic Link field (for example `customfield_10008`) so Stories join their Epic, and
+    `tracker.epicName` to the Epic Name field if your Epics require it.
+
+  `JIRA_BASE_URL` must use https (plain http only for `localhost` or `127.0.0.1`).
+
+  The feature becomes an Epic, each requirement a Story under it, and each task a Sub-task under
+  the Story of the first requirement it covers. A task waits for the next sync while a requirement
+  it covers has no Story yet. A task that covers none becomes a Story under the Epic, because JIRA
+  refuses a Sub-task under an Epic. Every item is labelled `playbook`. Options:
+  `tracker.epicType`, `tracker.requirementType`, `tracker.taskType` (defaults `Epic`, `Story`,
+  `Sub-task`), `tracker.labels` and `tracker.components` (comma-separated), and the status names
+  `tracker.inProgress` (default `In Progress`) and `tracker.done` (default `Done`).
+  - Gate requests, approvals, rejections (with the reason), reopens and the release are commented
+    on the Epic.
+  - Approving the tasks gate moves the Epic and its Sub-tasks to `inProgress`; a done task gets a
+    comment and moves to `done`; the release moves the Epic and Stories to `done`. Transitions are
+    found by name (the transition's or its target status's). A name the workflow does not offer
+    warns and leaves the issue as it is.
+  - Before each create, a JQL search finds an issue made earlier (by parent, or by summary for the
+    Epic, then an exact summary match), so a lost answer never makes a duplicate. If JIRA is unreachable, calls go to
+    `tracker pending` and the playbook carries on. Tokens never appear in messages.
 - **Interface.** Every adapter call returns `{ key, url }`. The calls are `createEpic`,
   `createItem`, `link`, `transition`, `comment` and `find`. An optional `onEvent(name, data)`
   decides what a playbook event means to that tracker.
