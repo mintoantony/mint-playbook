@@ -179,4 +179,16 @@ test('github: no duplicate after a lost answer; a failed link is retried; search
   const q = stubGh();
   github({}, { exec: q.exec }).find({ title: 'Say "hi" label:bug' });
   assert.ok(q.cmds().some((c) => c.includes('--search "Say  hi  label:bug" in:title')), q.cmds().join('\n'));
+
+  // A long title keeps the query under GitHub's 256-character limit.
+  const l = stubGh();
+  github({}, { exec: l.exec }).createItem({ kind: 'task', title: 'T1: ' + 'y'.repeat(300), parent: '101' });
+  const search = l.calls.find((c) => c[0].startsWith('issue list'))[0];
+  assert.ok(search.slice(search.indexOf('--search ') + 9, search.indexOf(' --json')).length < 256);
+});
+
+test('github: an epic is never adopted by title, so features with the same title stay apart', () => {
+  const gh = stubGh({ issues: [{ number: 7, url: 'u7', title: 'Import', body: 'an old feature' }] });
+  assert.deepStrictEqual(github({}, { exec: gh.exec }).createEpic({ title: 'Import', body: 'new' }), { key: '101', url: 'https://github.com/o/r/issues/101' });
+  assert.ok(!gh.cmds().some((c) => c.startsWith('issue list')));
 });
