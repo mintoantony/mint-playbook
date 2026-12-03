@@ -206,21 +206,63 @@ approve them together with `tasks.md`. Task `T0` applies them in the first wave.
 **Branch and worktrees.**
 
 - The documents are committed on your current branch.
-- When the build starts, the playbook creates `playbook/<slug>` from that branch. The base branch
-  is stored in `git config branch.playbook/<slug>.playbookBase`.
+- When the build starts, the playbook creates the feature branch (`playbook/<slug>` by default, see
+  [Git conventions](#git-conventions)) from that branch. The base branch is stored in
+  `git config branch.<feature branch>.playbookBase`.
 - Each builder works in `.claude/worktrees/agent-*`.
-- Finished tasks are merged one at a time with the message `merge(<slug>): <id> <title>`.
+- Finished tasks are merged one at a time with `playbook.js task merge` (by default a `--no-ff`
+  merge commit `merge(<slug>): <id> <title>`).
   Files listed as `shared` use git's union merge driver. A project `.gitattributes` that marks
   them `binary` or `-merge` overrides this.
 - A merge that adds test failures beyond the baseline is reset.
 - Your main branch is never changed.
+
+### Git conventions
+
+The playbook follows your team's git conventions through five config keys
+(see [Configuration](#configuration)). The defaults reproduce the built-in workflow.
+
+- **Branch name.** `branchPrefix` (default `playbook/`) gives `<prefix><slug>`. `branchTemplate`,
+  when set, wins: placeholders `{prefix}`, `{slug}` (required) and `{key}`, for example
+  `feature/{key}-{slug}`. `{key}` is a tracker key; it is empty for now, and an empty `{key}` takes
+  the `-` or `_` after it along (`feature/{key}-{slug}` gives `feature/<slug>`). The name is fixed
+  when the feature is created (`init`, `feature new`) and stored in the state, so changing the
+  config later does not rename an existing feature's branch. `status` prints it.
+- **Commit messages.** `commitStyle` is `conventional` (default: `feat(<slug>): <id> <title>`,
+  `fix(...)` for `kind: bugfix`) or `plain` (`<id> <title>`). `commitTemplate`, when set, wins:
+  placeholders `{type}` (`feat` or `fix`), `{slug}`, `{id}` (required) and `{title}`.
+  `playbook.js task message <id>` prints the message; builders commit with it, and `task check`
+  fails a task whose commits carry another subject.
+- **Integrating tasks.** `mergeStrategy` decides how `task merge` brings a task branch into the
+  feature branch: `merge` (default, a `--no-ff` merge commit), `squash` (one commit with the task's
+  commit message) or `rebase` (the task's commits replayed on top, linear history). The scope
+  check runs before and the suite check after, whatever the strategy. On a conflict the feature
+  branch is put back where it was and the task fails.
+- **Keeping up with the base.** `playbook.js sync [--base <ref>]` brings the feature branch up to
+  date with its stored base: a merge (`merge` and `squash`) or a rebase (`rebase`), then the suite
+  check against the baseline. On a conflict, or new failures, it puts the branch back at its
+  previous commit with a clean tree and exits 1; nothing is lost and nothing is half-merged.
+  Resolve it by hand. Update the local base branch first (`git pull` on it) or pass
+  `--base origin/main`. `run-tasks` offers `sync` when it finds that the base moved.
+  With `rebase`, `sync` rewrites the feature branch's commits: a feature branch you already
+  pushed then needs a force-push (`git push --force-with-lease`), so prefer `merge` for shared
+  branches. `sync` refuses to run in a headless stage, like `suite` and `task merge`.
+- **Resume.** `playbook.js task merged <id> --branch <b>` says whether a task branch is already in
+  the feature branch (merge: the branch tip is an ancestor; squash and rebase: commits with the
+  task's message and the task's owned files match the branch). `run-tasks` uses it after an
+  interrupted run so a task is never merged twice.
+- **New branch only.** `init` and `feature new` refuse a feature branch name that is the branch you
+  are on or an existing branch (for example an empty `branchPrefix` with the slug `main`).
+- **Hooks and signing.** Nothing in the playbook skips your git hooks.
+  Builders never pass `--no-verify`, and never turn off signing.
+  A failing hook or signature fails the task or the command, with its output.
 
 **Release.**
 
 - Nothing is pushed until the `release` gate is approved.
 - After you approve the gate, run `/mint-playbook:release` again. If `git remote get-url origin`
   and `gh auth status` both succeed, it asks you once, then pushes `playbook/<slug>` and opens a
-  PR with `gh` against the base branch (`branch.playbook/<slug>.playbookBase`).
+  PR with `gh` against the base branch (`branch.<feature branch>.playbookBase`).
 - Otherwise the work stays on the local branch, ready for you to push.
 
 ## Commands
@@ -255,7 +297,7 @@ blocks the agent from running `playbook.js approve|reject|reopen` through Bash.
 `bin/playbook.js` is the only writer of `.playbook/`. Skills call it, and you can call it too:
 
 ```
-node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get | risk [check] | policy check | evidence verify
+node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get | risk [check] | policy check | evidence verify | sync
 ```
 
 `node <plugin>/bin/playbook.js` with no arguments prints the full usage.
@@ -585,6 +627,11 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
 | `maxStageUsd` | none | Cost cap for one stage of a headless run, in dollars. Required by `preflight`; it may not exceed `maxRunUsd`. |
 | `protected` | `[]` | Comma-separated globs that no agent may edit, for example `migrations/**,.github/**`. |
 | `tdd` | `bugfix` | `strict`, `bugfix` or `off`. See [TDD modes](#tdd-modes). |
+| `branchPrefix` | `playbook/` | Prefix of new feature branches: `<prefix><slug>`. Must make a valid branch name. See [Git conventions](#git-conventions). |
+| `branchTemplate` | none | Feature branch name with `{prefix}`, `{slug}` (required) and `{key}`, for example `feature/{key}-{slug}`. Wins over `branchPrefix`. `null` clears it. |
+| `commitStyle` | `conventional` | `conventional` (`feat(<slug>): <id> <title>`) or `plain` (`<id> <title>`) for builder commits. |
+| `commitTemplate` | none | Builder commit message with `{type}`, `{slug}`, `{id}` (required) and `{title}`. Wins over `commitStyle`. `null` clears it. |
+| `mergeStrategy` | `merge` | How task branches go into the feature branch: `merge`, `squash` or `rebase`. `sync` rebases with `rebase` and merges otherwise. |
 
 ### TDD modes
 

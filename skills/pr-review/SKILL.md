@@ -9,6 +9,8 @@ You are the orchestrator of the review gate. Two read-only agents review the bra
 
 This skill's base directory is shown when it loads. Run the CLI as `node "<skill base dir>/../../bin/playbook.js" <args>`; below, `playbook.js <args>` means that command. Run everything from the project root.
 
+`playbook/<slug>` below is the default name of the feature branch. Use the `branch` that `playbook.js status --json` prints instead: a project's `branchPrefix` or `branchTemplate` config names it otherwise (for example `feature/<slug>`), and the git config key is then `branch.<that branch>.playbookBase`.
+
 ## 1. Orient
 
 1. Run `playbook.js next --json`. Note `feature` (the slug). `action` must be `write-review`, or `rework` with `gate` `review` (the user rejected the report; see "Rework" below). Otherwise tell the user what `next` says, run the `mint-playbook:playbook` skill and stop. A `playbook: ...` error: show it and stop.
