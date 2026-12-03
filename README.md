@@ -427,6 +427,34 @@ these:
 - **Branch protection and code-owner review** on the pull request, so nothing reaches the main
   branch without a human review.
 
+## Delivery metrics
+
+`node <plugin>/bin/playbook.js metrics [--since <date>] [--json]` reports whether delegated work is
+real. It reads the evidence ledgers, the state, the parks in `docs/playbook/<slug>/questions.md`
+and GitHub's merged pull requests (`gh pr list`). It prints a Markdown table, or JSON with
+`--json` for a maturity assessment:
+
+- **Deflected:** merged items with no human code edit and no human approval beyond what the
+  policy requires. A human code edit is a commit with no `claude` author.
+- **Lead time,** from claim to PR and to merge.
+- **Human touches per item:** human approvals, rejects, reopens and human commits, against the
+  baseline.
+- **Parked rate** and the park reasons.
+- **Cost per item.**
+- **Escapes:** gates reopened after the release approval.
+- **Merges that skipped the release gate,** and merged PRs that no playbook feature tracks.
+
+A figure that is not recorded shows as "not recorded", never as zero. Without `gh`, the
+PR-based figures are not recorded. Cost per item is not recorded yet, because the runner does
+not keep stage costs.
+
+**The baseline.** Record it before switching Level 3 on, with
+`metrics baseline [--since <date>]`.
+
+- It writes `docs/playbook/metrics-baseline.json` from the merged PRs: lead time from opening to
+  merge, and human touches (human commits plus reviews) per PR.
+- Commit the file, so later reports compare against it.
+
 ## Configuration
 
 Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values are stored in

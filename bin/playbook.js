@@ -8,9 +8,10 @@ const configCmds = require('../lib/cli/config');
 const { risk } = require('../lib/cli/risk');
 const { evidence } = require('../lib/cli/evidence');
 const { preflight } = require('../lib/cli/preflight');
+const { metrics } = require('../lib/cli/metrics');
 const { policy } = require('../lib/cli/policy');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk, policy, evidence, preflight };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk, policy, evidence, preflight, metrics };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t>        status [--json]         next [--json]',
@@ -25,6 +26,7 @@ const USAGE = [
   '  risk [show [--json] | compute | check | propose [<L0-L3>] [--kind <kind>]]',
   '  evidence verify [--anchor <seq hash>] | head | show | summary | export',
   '  policy check   preflight [--settings <file>] [--json]',
+  '  metrics [--since <date>] [--json] | metrics baseline [--since <date>]',
   '  (all but init/feature accept --feature <slug>)',
 ].join('\n') + '\n';
 
@@ -34,6 +36,7 @@ function main(argv, ctx = {}) {
     stdout: ctx.stdout || process.stdout,
     stderr: ctx.stderr || process.stderr,
     preflight: ctx.preflight, // test seam: settings files, platform, home
+    github: ctx.github, // test seam: merged pull requests for metrics
   };
   const cmd = argv[2];
   if (!cmd || !Object.prototype.hasOwnProperty.call(COMMANDS, cmd)) {
