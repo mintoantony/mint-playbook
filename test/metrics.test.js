@@ -124,3 +124,33 @@ test('playbook.js metrics reads the ledgers; metrics baseline records the file',
     assert.match(cli('metrics').out, /Human touches per item \| [^|]+\| 1 \|/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
+
+test('review fixes: no gh, an empty or unverified ledger, and a reused branch', () => {
+  // Without gh, every PR-based figure is "not recorded".
+  const md = m.markdown(m.compute({ features: { a: feature('a').x }, prs: null, policy: POLICY }));
+  assert.match(md, /\| Merged \| not recorded/);
+  assert.match(md, /skipped the release gate \| not recorded/);
+  // An empty ledger, or one whose chain does not verify, is never deflected and is listed.
+  const empty = feature('e');
+  empty.x.recs = [];
+  const bad = feature('b');
+  bad.x.verified = false;
+  const r = report({ e: empty, b: bad });
+  const by = Object.fromEntries(r.perItem.map((i) => [i.slug, i]));
+  assert.deepStrictEqual([by.e.deflected, by.b.deflected, by.b.humanTouches, by.b.escapes], [null, null, null, null]);
+  assert.strictEqual(r.deflected, 0);
+  assert.deepStrictEqual(r.unverifiedItems.sort(), ['b', 'e']);
+  // A branch reused by a later feature: an old merge belongs to neither the later feature nor twice.
+  const first = feature('a');
+  const later = feature('a');
+  later.x.recs[0].at = T(10); // claimed after PR a merged at T(5)
+  const r2 = m.compute({ features: { a1: first.x, a2: later.x }, prs: [first.pr], policy: POLICY });
+  const by2 = Object.fromEntries(r2.perItem.map((i) => [i.slug, i]));
+  assert.strictEqual(by2.a1.merged, true);
+  assert.strictEqual(by2.a2.merged, false);
+  assert.strictEqual(by2.a2.leadToMergeHours, null);
+  assert.strictEqual(r2.merged, 1);
+  // Without a valid policy every human approval counts as extra (fails closed).
+  const noPol = m.compute({ features: { a: feature('a').x }, prs: [feature('a').pr], policy: null });
+  assert.strictEqual(noPol.deflected, 0);
+});
