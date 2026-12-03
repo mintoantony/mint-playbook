@@ -330,6 +330,9 @@ test('on macOS (case-insensitive by default) always-deny paths match in any lett
     assert.match(deny('docs/playbook/x/Evidence.JSONL'), /exported evidence ledger/);
     assert.notStrictEqual(deny('Secret/Keys.txt', { protected: ['secret/**'] }), null);
     assert.strictEqual(deny('docs/approved-changes.json'), null);
+    assert.match(guards.decideTestEdit({ relWt: 'SRC/A.test.js', activeTask: { kind: 'bugfix', lockedTests: ['src/a.test.js'] } }), /locked/);
+    // An absolute path whose root differs only in case is still inside the repository.
+    assert.strictEqual(require('../lib/paths').rel('/Users/x/Repo/.playbook/state.json', '/Users/x/repo'), '.playbook/state.json');
   } finally {
     Object.defineProperty(process, 'platform', real);
   }
