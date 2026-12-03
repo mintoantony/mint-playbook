@@ -50,7 +50,7 @@ Only when `playbook.js status --json` shows the `release` gate `approved`. Other
 2. `gh auth status`: non-zero means gh is missing or not logged in.
 3. Both fine: run `gh pr view playbook/<slug> --json url`. When a PR exists, report its URL; if the local branch is ahead of `origin/playbook/<slug>`, ask once and run only `git push`; do not create a second PR. Otherwise ask the user one question, "Push `playbook/<slug>` to `origin` and open a pull request against `<base>`?", with yes recommended. On yes:
    ```
-   git add docs/playbook/<slug>/evidence.jsonl && git commit -m "docs(<slug>): evidence ledger"
+   git add docs/playbook/<slug>/evidence.jsonl && { git diff --cached --quiet || git commit -m "docs(<slug>): evidence ledger"; }
    git push -u origin playbook/<slug>
    { cat docs/playbook/<slug>/release-notes.md; echo; node <plugin>/bin/playbook.js evidence summary; } > "$(git rev-parse --git-dir)/playbook-pr-body.md"
    gh pr create --base <base> --head playbook/<slug> --title '<feature title>' --body-file "$(git rev-parse --git-dir)/playbook-pr-body.md"

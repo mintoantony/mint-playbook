@@ -113,6 +113,55 @@ test('a transition with no record fails, even with the chain recomputed', () => 
   assert.match(v.err, /1 approvals in state, 0 in the ledger/);
 }));
 
+test('a command that fails after its record leaves no record behind', () => withRepo((d) => {
+  approved(d);
+  for (const g of ['spec', 'plan', 'tasks']) {
+    fs.writeFileSync(path.join(d, 'docs', 'playbook', 'x', `${g}.md`), `${g}\n`);
+    assert.strictEqual(run(d, 'request', g).code, 0);
+    assert.strictEqual(run(d, 'approve', g).code, 0);
+  }
+  fs.writeFileSync(path.join(d, 'docs', 'playbook', 'x', 'review-report.md'), 'r\n');
+  const before = lines(d).length;
+  const c = run(d, 'request', 'review'); // no playbook/x branch: fails after the request record
+  assert.notStrictEqual(c.code, 0);
+  assert.doesNotMatch(c.out, /awaiting approval/);
+  assert.strictEqual(lines(d).length, before);
+  assert.strictEqual(verify(d).code, 0, verify(d).err);
+  assert.strictEqual(run(d, 'risk', 'propose', 'L1').code, 0);
+  assert.strictEqual(verify(d).code, 0, verify(d).err);
+}));
+
+test('approval tier, task sha, late snapshots and empty anchors are checked', () => withRepo((d) => {
+  approved(d);
+  let st = stateOf(d);
+  st.features.x.approvals[0].tier = 'L3';
+  fs.writeFileSync(stateFile(d), JSON.stringify(st));
+  assert.match(verify(d).err, /approval 1 \(intent\) does not match its record/);
+  st.features.x.approvals[0].tier = 'L0';
+  fs.writeFileSync(stateFile(d), JSON.stringify(st));
+  st = stateOf(d);
+  st.features.x.tasks.T1 = { status: 'done', attempts: 0, sha: 'abc' };
+  fs.writeFileSync(stateFile(d), JSON.stringify(st));
+  rewrite(d, [...lines(d), { type: 'merge', task: 'T1', sha: 'abc' }]);
+  assert.strictEqual(verify(d).code, 0, verify(d).err);
+  st = stateOf(d);
+  st.features.x.tasks.T1.sha = 'def';
+  fs.writeFileSync(stateFile(d), JSON.stringify(st));
+  assert.match(verify(d).err, /task T1 sha def in state does not match its merge record/);
+  rewrite(d, [...lines(d), { type: 'snapshot', gates: {}, approvals: [], merged: { T1: 'def' }, risk: {} }]);
+  assert.match(verify(d).err, /is a snapshot; only the first record may be/);
+  assert.match(verify(d, '--anchor', '').err, /is not "<count> <hash>"/);
+  assert.match(verify(d, '--anchor', '1 2 3').err, /is not "<count> <hash>"/);
+}));
+
+test('init refuses when a ledger for the slug already exists', () => withRepo((d) => {
+  approved(d);
+  fs.rmSync(stateFile(d));
+  const c = run(d, 'init', 'x', '--title', 'X');
+  assert.notStrictEqual(c.code, 0);
+  assert.match(c.err, /an evidence ledger for x already exists/);
+}));
+
 test('a done task needs a merge record; proofs, rejections and reopen are recorded', () => withRepo((d) => {
   approved(d);
   assert.strictEqual(run(d, 'reopen', 'intent').code, 0);
