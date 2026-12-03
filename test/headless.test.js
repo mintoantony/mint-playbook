@@ -124,10 +124,19 @@ test('STOP halts every tool of a headless run, from any cwd', () => withRepo((d)
   assert.strictEqual(hook('pre-write.js', read, HL(d)), null);
 }));
 
-test('a headless run with no known repository denies', () => {
+test('a headless run without PLAYBOOK_HEADLESS_ROOT denies, even from a nested repository', () => withRepo((d) => {
+  const nested = path.join(d, 'sub');
+  fs.mkdirSync(nested);
+  execFileSync('git', ['init', '-q'], { cwd: nested });
+  run(d, 'stop');
+  const rm = { tool_name: 'Bash', cwd: nested, tool_input: { command: `rm ${headless.stopFile(d)}` } };
+  assert.strictEqual(hook('headless-stop.js', rm, { PLAYBOOK_HEADLESS: '1' }).permissionDecision, 'deny');
+}));
+
+test('a headless run with no root and no repository denies', () => {
   const o = hook('headless-stop.js', { tool_name: 'Grep', cwd: os.tmpdir(), tool_input: {} }, { PLAYBOOK_HEADLESS: '1' });
   assert.strictEqual(o.permissionDecision, 'deny');
-  assert.match(o.permissionDecisionReason, /no known repository/);
+  assert.match(o.permissionDecisionReason, /without PLAYBOOK_HEADLESS_ROOT/);
 });
 
 test('status shows parked items', () => withRepo((d) => {

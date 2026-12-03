@@ -317,7 +317,8 @@ nothing else. In a headless run every PreToolUse hook follows these rules:
   - a hook error;
   - unreadable hook input;
   - an unreadable playbook state or `config.json`;
-  - no known repository root.
+  - a headless run without `PLAYBOOK_HEADLESS_ROOT`; the hook's cwd is never used to find the
+    repository.
 
   An approval command (H1) is denied whatever the state.
 - **Park, don't ask.** A hook result of `ask` (for example H7 for a staging release) becomes a
