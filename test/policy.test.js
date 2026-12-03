@@ -37,9 +37,9 @@ test('no file or an empty policy: every gate is human and nothing auto-merges', 
 test('a tier grants only the gates it lists; unlisted tiers stay human', () => {
   const p = pol.parse(SAMPLE);
   assert.deepStrictEqual(p.paths, [{ glob: 'migrations/**', tier: 'L3' }]);
-  assert.strictEqual(pol.mayApprove(p, 'L0', 'review').ok, true);
+  assert.strictEqual(pol.mayApprove(p, 'L0', 'review', { deploy: false }).ok, true);
   assert.strictEqual(pol.mayApprove(p, 'L0', 'intent').ok, false);
-  assert.strictEqual(pol.mayApprove(p, 'L1', 'spec').ok, true);
+  assert.strictEqual(pol.mayApprove(p, 'L1', 'spec', { deploy: false }).ok, true);
   assert.strictEqual(pol.mayApprove(p, 'L1', 'review').ok, false);
   assert.strictEqual(pol.mayApprove(p, 'L2', 'spec').ok, false);
   assert.strictEqual(pol.mayAutoMerge(p, 'L0', false), true);
@@ -52,7 +52,7 @@ test('a diff touching a control path never auto-merges, whatever the policy says
 
 test('release is never approved by policy while a deploy MCP server is configured', () => {
   const p = pol.parse(SAMPLE);
-  assert.strictEqual(pol.mayApprove(p, 'L0', 'release').ok, true);
+  assert.strictEqual(pol.mayApprove(p, 'L0', 'release', { deploy: false }).ok, true);
   const r = pol.mayApprove(p, 'L0', 'release', { deploy: true });
   assert.strictEqual(r.ok, false);
   assert.match(r.reason, /deploy MCP server/);
@@ -69,7 +69,7 @@ test('invalid policies are refused with the reason', () => {
     '- tier: L0\n  approve: [spec]': /unknown key approve/,
     '- tier: L0\n- tier: L0': /listed twice/,
     '- path: "src/**"\n  tier: L1\n  autoMerge: true': /unknown key autoMerge/,
-    '- just a string': /expected "tier:" or "path:"/,
+    '- just a string': /expected a "tier:", "path:" or "safeServers:" entry/,
     'tier: L0': /expected a list item/,
   };
   for (const [text, re] of Object.entries(bad)) assert.throws(() => pol.parse(text), re, text);
@@ -88,26 +88,55 @@ test('load fails closed: an invalid file is all human, with the error', () => {
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
-test('deployConfigured reads .mcp.json and ~/.claude.json, and fails closed on a bad file', () => {
+test('every configured MCP server may deploy unless listed as safe; bad files fail closed', () => {
   const root = tmp();
   const home = tmp();
+  const dc = (safe = []) => pol.deployConfigured(root, safe, home);
   try {
-    assert.strictEqual(pol.deployConfigured(root, home), false);
+    assert.strictEqual(dc(), false);
     fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { docs: {} } }));
-    assert.strictEqual(pol.deployConfigured(root, home), false);
+    assert.strictEqual(dc(), true, 'an unlisted server may deploy');
+    assert.strictEqual(dc(['Docs']), false);
     fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { 'acme-Deploy': {} } }));
-    assert.strictEqual(pol.deployConfigured(root, home), true);
+    assert.strictEqual(dc(['acme-deploy']), true, 'a deploy name always counts');
     fs.rmSync(path.join(root, '.mcp.json'));
-    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ projects: { [root]: { mcpServers: { deploy: {} } } } }));
-    assert.strictEqual(pol.deployConfigured(root, home), true);
-    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { deployer: {} } }));
-    assert.strictEqual(pol.deployConfigured(root, home), true);
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { vercel: {} } }));
+    assert.deepStrictEqual(pol.deployServers(root, [], home), ['vercel']);
+    const fwd = root.replace(/\\/g, '/');
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ projects: { [fwd]: { mcpServers: { ship: {} } }, 'D:/x': null } }));
+    assert.deepStrictEqual(pol.deployServers(root, [], home), ['ship'], 'project key with / matches the root');
     fs.writeFileSync(path.join(home, '.claude.json'), '{ not json');
-    assert.strictEqual(pol.deployConfigured(root, home), true);
+    assert.strictEqual(dc(), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('a server configured only in a linked worktree counts', () => withRepo((r) => {
+  const home = tmp();
+  const wt = r.d + '-wt';
+  try {
+    r.g('worktree', 'add', '-q', wt);
+    assert.strictEqual(pol.deployConfigured(r.d, [], home), false);
+    fs.writeFileSync(path.join(wt, '.mcp.json'), JSON.stringify({ mcpServers: { deploy: {} } }));
+    assert.strictEqual(pol.deployConfigured(r.d, [], home), true);
+  } finally {
+    fs.rmSync(wt, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}));
+
+test('mayApprove assumes a deploy server when the caller does not say; odd tier names grant nothing', () => {
+  const p = pol.parse('- tier: L0\n  policy: [release, review]\n- safeServers: [docs]');
+  assert.deepStrictEqual(p.safeServers, ['docs']);
+  assert.strictEqual(pol.mayApprove(p, 'L0', 'release').ok, false);
+  assert.strictEqual(pol.mayApprove(p, 'L0', 'release', { deploy: false }).ok, true);
+  for (const t of ['constructor', '__proto__', 'toString']) {
+    assert.strictEqual(pol.mayApprove(p, t, 'review', { deploy: false }).ok, false);
+    assert.strictEqual(pol.mayAutoMerge(p, t, false), false);
+  }
+  assert.throws(() => pol.parse('- safeServers: docs'), /list of MCP server names/);
 });
 
 test('the policy file is in the always-deny set, whatever the letter case', () => {

@@ -126,14 +126,18 @@ nothing auto-merges.** An invalid file counts as no file until it is fixed.
   policy: [spec, plan]
 - path: "migrations/**"                 # path rule: a diff touching it is at least L3
   tier: L3
+- safeServers: [docs, github]           # MCP servers that cannot deploy
 ```
 
 - A tier that is not listed leaves every gate to a person. A gate may not be under both
   `policy` and `human`; unknown gates, tiers and keys are errors.
 - Path rules feed the risk floor. They can only raise it.
 - A diff that touches a control path never auto-merges, whatever `autoMerge` says.
-- `release` is never approved by policy while an MCP server whose name contains `deploy` is
-  configured (in `.mcp.json` or `~/.claude.json`). An unreadable config file counts as configured.
+- `release` is never approved by policy while any MCP server that may deploy is configured: every
+  server in `.mcp.json` (of any worktree) or `~/.claude.json` counts unless it is listed under
+  `safeServers`, and a name containing `deploy` always counts. An unreadable config file counts
+  too. Plugin-provided servers are not seen.
+- `policy check` warns when `autoMerge` is on at `L2` or `L3`.
 - The file is always denied to agents, and changing it makes the diff `L2` or higher, so a
   person edits and reviews it.
 - `node <plugin>/bin/playbook.js policy check` validates the file and prints what each tier
