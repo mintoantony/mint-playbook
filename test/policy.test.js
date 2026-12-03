@@ -90,6 +90,7 @@ test('load fails closed: an invalid file is all human, with the error', () => {
 
 test('every configured MCP server may deploy unless listed as safe; bad files fail closed', () => {
   const root = tmp();
+  execFileSync('git', ['init', '-q'], { cwd: root });
   const home = tmp();
   const dc = (safe = []) => pol.deployConfigured(root, safe, home);
   try {
@@ -127,10 +128,16 @@ test('a server configured only in a linked worktree counts', () => withRepo((r) 
   }
 }));
 
+test('outside a git repository the worktrees are unknown, so a deploy server is assumed', () => {
+  const d = tmp();
+  try { assert.deepStrictEqual(pol.deployServers(d, [], d), ['(git worktree list failed)']); } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 test('mayApprove assumes a deploy server when the caller does not say; odd tier names grant nothing', () => {
   const p = pol.parse('- tier: L0\n  policy: [release, review]\n- safeServers: [docs]');
   assert.deepStrictEqual(p.safeServers, ['docs']);
   assert.strictEqual(pol.mayApprove(p, 'L0', 'release').ok, false);
+  assert.strictEqual(pol.mayApprove(p, 'L0', 'release', { deploy: null }).ok, false);
   assert.strictEqual(pol.mayApprove(p, 'L0', 'release', { deploy: false }).ok, true);
   for (const t of ['constructor', '__proto__', 'toString']) {
     assert.strictEqual(pol.mayApprove(p, t, 'review', { deploy: false }).ok, false);
