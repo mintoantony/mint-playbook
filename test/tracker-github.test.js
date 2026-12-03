@@ -10,15 +10,16 @@ const { github } = require('../lib/tracker/github');
 const { main } = require('../bin/playbook');
 
 // A stub gh: records [args, stdin] and answers like gh does.
-function stubGh({ fail } = {}) {
+function stubGh({ fail, issues = [], subs = [] } = {}) {
   const calls = [];
   let n = 100;
   const exec = (args, input) => {
     calls.push([args.join(' '), input]);
     if (fail && fail(args)) throw new Error(`gh ${args[0]} ${args[1]}: HTTP 503`);
     if (args[0] === 'issue' && args[1] === 'create') return `https://github.com/o/r/issues/${++n}\n`;
+    if (args[0] === 'api' && args[1].endsWith('/sub_issues') && args.includes('--jq')) return subs.join('\n');
     if (args[0] === 'api' && args.includes('--jq')) return `9${args[1].split('/').pop()}\n`;
-    if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify([{ number: 7, url: 'https://github.com/o/r/issues/7', title: 'Import' }, { number: 8, url: 'u8', title: 'Import CSV' }]);
+    if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify(issues);
     return '';
   };
   return { calls, exec, cmds: () => calls.map((c) => c[0]) };
@@ -75,7 +76,7 @@ test('github sync: a parent issue, one issue per requirement and task, labelled 
 });
 
 test('github events: gate news on the parent issue; a finished task comments on and closes its issue', () => {
-  const gh = stubGh();
+  const gh = stubGh({ issues: [{ number: 7, url: 'https://github.com/o/r/issues/7', title: 'Import' }, { number: 8, url: 'u8', title: 'Import CSV' }] });
   const a = github({}, { exec: gh.exec });
   const keys = { epic: { key: '101' }, 'task:T1': { key: '105' } };
   a.onEvent('approve', { slug: 'x', gate: 'spec', keys });
@@ -154,6 +155,28 @@ test('github: long titles are cut to 256 characters; existing labels are kept', 
   assert.strictEqual(title.length, 256);
   assert.ok(title.endsWith('…'));
   // Any other label failure still fails the create.
-  const b = github({}, { exec: () => { throw new Error('gh label create: HTTP 401'); } });
+  const b = github({}, { exec: (args) => { if (args[0] === 'issue' && args[1] === 'list') return '[]'; throw new Error('gh label create: HTTP 401'); } });
   assert.throws(() => b.createEpic({ title: 't' }), /401/);
+});
+
+test('github: no duplicate after a lost answer; a failed link is retried; search text is quoted', () => {
+  // The issue exists already (created by a call whose answer was lost): it is found, not created again.
+  const body = 'import\n\nPart of #101';
+  const gh = stubGh({ issues: [{ number: 5, url: 'u5', title: 'R1: import', body: 'x\n\nPart of #99' }, { number: 6, url: 'u6', title: 'R1: import', body }] });
+  const a = github({}, { exec: gh.exec });
+  assert.deepStrictEqual(a.createItem({ kind: 'requirement', title: 'R1: import', body: 'import', parent: '101' }), { key: '6', url: 'u6' }, 'the issue of this parent, not of another');
+  assert.ok(!gh.cmds().some((c) => c.startsWith('issue create')));
+  assert.ok(gh.cmds().includes('api -X POST repos/{owner}/{repo}/issues/101/sub_issues -F sub_issue_id=96'), 'and it is linked');
+
+  // The link fails: createItem fails, so the key is not recorded and the next sync retries.
+  const down = stubGh({ fail: (args) => args.includes('POST') });
+  assert.throws(() => github({}, { exec: down.exec }).createItem({ kind: 'task', title: 'T1: a', parent: '101' }), /503/);
+  // The link answer was lost but the link exists: that is success.
+  const linked = stubGh({ fail: (args) => args.includes('POST'), subs: ['9101', '9102'] });
+  assert.deepStrictEqual(github({}, { exec: linked.exec }).createItem({ kind: 'task', title: 'T1: a', parent: '101' }), { key: '101', url: 'https://github.com/o/r/issues/101' });
+
+  // Quotes and qualifiers in a title are searched as text.
+  const q = stubGh();
+  github({}, { exec: q.exec }).find({ title: 'Say "hi" label:bug' });
+  assert.ok(q.cmds().some((c) => c.includes('--search "Say  hi  label:bug" in:title')), q.cmds().join('\n'));
 });
