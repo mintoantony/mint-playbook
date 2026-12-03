@@ -91,6 +91,7 @@ test('hooks.json wires exactly the expected events, matchers and scripts', () =>
   }
   const expected = [
     'SessionStart||session-start.js',
+    'PreToolUse|*|headless-stop.js',
     'PreToolUse|Bash|PowerShell|approval-guard.js',
     'PreToolUse|Bash|PowerShell|shell-write.js',
     'PreToolUse|Edit|Write|MultiEdit|NotebookEdit|Read|pre-write.js',

@@ -309,6 +309,7 @@ Questions to you are always asked in the main session, because subagents cannot 
 | H7 | PreToolUse `mcp__.*deploy.*__release` | Release gate. Dev is allowed and staging asks you. Prod is denied unless the `review` and `release` gates are approved, the last `release` approval was made by a person (not a policy), and `release/approved-changes.json` lists a ticket that matches the version. |
 | H8 | SubagentStop | A builder cannot stop until a passing proof run (`playbook.js proof`) is recorded after its last edit. |
 | H9 | PreToolUse `Bash\|PowerShell` | **Shell write guard.** It applies H2's always-deny set, H3's test lock and H2's gate and ownership rules to the files a shell command writes. It covers redirects (`>`, `>>`, `&>`, `>&`), `tee`, `cp`, `mv`, `rm`, `touch`, `truncate`, `sed -i`, `perl -i`, `dd of=`, `find -delete`, the PowerShell `Set-Content`, `Add-Content`, `Out-File`, `New-Item`, `Remove-Item`, `Copy-Item`, `Move-Item` and `Rename-Item` cmdlets and their aliases, and `[IO.File]::Write*`/`Append*`. Text in quotes, PowerShell here-strings, comments and heredoc bodies is not a command, so commit messages pass. Git Bash paths (`/d/repo/...`) are read as Windows paths. Paths outside the repository and under `.git/` pass, and creating a directory is not checked. It is **best effort**: a path in a variable or a substitution is not resolved (only a command that names `.playbook` is then denied), and writes made through `xargs`, `eval`, interpreters (`node -e`, `python -c`) or `git` itself are not seen. The sandbox is the boundary. |
+| H10 | PreToolUse `*` | **Headless stop.** Does nothing interactively. In a headless run it applies the kill switch and fail-closed rules to every tool, including those no other hook matches (see Headless runs). |
 
 H2, H3 and H4 share one PreToolUse entry in `hooks/hooks.json`. Its matcher is
 `Edit|Write|MultiEdit|NotebookEdit|Read`, and it runs one script, `hooks/pre-write.js`. In the design, H6 recorded proofs from
@@ -324,6 +325,38 @@ it, run `node <plugin>/bin/playbook.js feature use --none`: with no active featu
 gate rules. `feature use <slug>` or `feature new <slug>` turns them back on. In every case the
 always-deny set (`.playbook/`, `release/approved-changes.json`, `playbook-policy.yaml`, exported `evidence.jsonl`, `protected` paths, approved
 documents), the secret guard (H4) and the test lock (H3) stay on.
+
+### Headless runs
+
+A runner (L3-8) starts an unattended `claude -p` run with these environment variables, which
+hooks inherit from Claude Code and the agent cannot clear:
+
+- `PLAYBOOK_HEADLESS=1`;
+- `PLAYBOOK_HEADLESS_ROOT=<main repository root>`.
+
+Only the environment makes a run headless, so a person's own session in the same repository is
+never affected. The runner's record in `.playbook/headless.json` is shown by `status` and changes
+nothing else. In a headless run every PreToolUse hook follows these rules:
+
+- **Fail closed.** These deny the action, where an interactive session would allow it:
+  - a hook error;
+  - unreadable hook input;
+  - an unreadable playbook state or `config.json`;
+  - a headless run without `PLAYBOOK_HEADLESS_ROOT`; the hook's cwd is never used to find the
+    repository.
+
+  An approval command (H1) is denied whatever the state.
+- **Park, don't ask.** A hook result of `ask` (for example H7 for a staging release) becomes a
+  denial. The item is recorded in `.playbook/parked.jsonl` (session, cwd, tool and input) for the
+  runner to park.
+- **Kill switch.** While `.playbook/STOP` exists, every tool call of a headless run is denied,
+  whatever the tool and whatever the cwd. A catch-all hook (H10) covers tools that no other hook
+  matches.
+  - `node <plugin>/bin/playbook.js stop [reason]` sets it, and anyone may.
+  - Only a person removes it, because agents are denied `.playbook/`.
+
+`status` shows the runner, a STOP and the number of parked items. Claude Code's own permission
+prompts are the runner's to configure (L3-7).
 
 ### Enforcement strength
 
