@@ -503,6 +503,34 @@ not keep stage costs.
   merge, and human touches (human commits plus reviews) per PR.
 - Commit the file, so later reports compare against it.
 
+## Issue trackers
+
+Skills never talk to a tracker. The CLI calls one small adapter, and other trackers plug in
+behind it: GitHub (#4), JIRA (#5) and more (#6).
+
+- **Choosing a tracker.** `config set tracker <name>` picks the adapter. The default is `none`, where every call
+  is a no-op, so a project without a tracker behaves exactly as before. Today `none` is the only
+  adapter; `config set` refuses names that do not exist yet. Adapter options are keys such as
+  `config set tracker.repo owner/name` or `tracker.project KEY`.
+- **Interface.** Every adapter call returns `{ key, url }`. The calls are `createEpic`,
+  `createItem`, `link`, `transition`, `comment` and `find`. An optional `onEvent(name, data)`
+  decides what a playbook event means to that tracker.
+- **`tracker sync [--dry-run] [--feature <slug>]`.** It creates what is missing for a feature:
+  - an epic, from the title and `intent.md`;
+  - an item for each `- **R<n>**` requirement in `spec.md`;
+  - an item for each task, linked to the epic.
+
+  The keys are kept in `.playbook/tracker.json`, so running it again never creates a duplicate.
+  `--dry-run` prints the plan and sends nothing.
+- **Events.** `request`, `approve`, `reject` and `reopen` on a gate, `task-done` (a task merged
+  into the feature branch) and `release` are sent to `onEvent` after the state is saved. Each
+  event carries the feature's tracker keys.
+- **Failure policy.** A tracker failure never blocks the playbook. The command warns, records a
+  pending entry in `.playbook/tracker.json` (`tracker pending` lists them), and continues. The
+  next `tracker sync` creates only what is still missing.
+- **Credentials** come only from the environment or the adapter's own login (`gh auth`, an
+  Atlassian MCP). They are never written to the repository or to `.playbook/`.
+
 ## Configuration
 
 Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values are stored in

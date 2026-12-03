@@ -10,10 +10,11 @@ const { evidence } = require('../lib/cli/evidence');
 const { preflight } = require('../lib/cli/preflight');
 const { metrics } = require('../lib/cli/metrics');
 const { run, resume } = require('../lib/cli/run');
+const { tracker } = require('../lib/cli/tracker');
 const relay = require('../lib/relay');
 const { policy } = require('../lib/cli/policy');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, ...suiteCmds, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t>        status [--json]         next [--json]',
@@ -30,6 +31,7 @@ const USAGE = [
   '  policy check   preflight [--settings <file>] [--json]',
   '  metrics [--since <date>] [--json] | metrics baseline [--since <date>]',
   '  run [--once|--loop] [--max-cost <usd>] [--settings <file>]   resume <answer...>',
+  '  tracker sync [--dry-run] | tracker pending',
   '  (all but init/feature accept --feature <slug>)',
 ].join('\n') + '\n';
 
@@ -42,6 +44,7 @@ function main(argv, ctx = {}) {
     github: ctx.github, // test seam: merged pull requests for metrics
     claude: ctx.claude, // test seam: the claude command for run
     stageTimeoutMs: ctx.stageTimeoutMs, // test seam: the stage timeout for run
+    tracker: ctx.tracker, // test seam: a tracker adapter
   };
   const cmd = argv[2];
   if (!cmd || !Object.prototype.hasOwnProperty.call(COMMANDS, cmd)) {
