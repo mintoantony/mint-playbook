@@ -331,7 +331,7 @@ test('sync: needs the feature branch, a clean tree and a base', () => {
   } finally { clean(r.d); }
 });
 
-test('nothing in the plugin passes --no-verify (lines that forbid it aside)', () => {
+test('the plugin never passes --no-verify (lines that forbid it aside)', () => {
   const root = path.join(__dirname, '..');
   const flag = '--no-' + 'verify';
   const files = execFileSync('git', ['ls-files'], { cwd: root }).toString().split('\n').filter(Boolean);
