@@ -412,7 +412,7 @@ write state itself.
   - any command whose cwd is outside the repository.
 
   A refused command parks the feature with the refusal as the reason. `suite` and `proof` run
-  inside `srt` (see "Tests and proofs in headless stages" below).
+  inside `srt` (see "Tests and proofs in a headless stage" under Headless runs).
 - **A hung stage** is killed after an hour, and the feature parks.
 
 **The work queue.** When no feature is in flight, the runner takes the next item from the queue:
