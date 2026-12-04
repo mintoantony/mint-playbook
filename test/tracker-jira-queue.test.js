@@ -16,7 +16,7 @@ const CLOUD = { JIRA_BASE_URL: 'https://acme.atlassian.net', JIRA_EMAIL: 'me@acm
 const AC = 'customfield_10050';
 
 // Issues in memory: { key, summary, description, ac, labels, status, comments, properties, creator }.
-function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false } = {}) {
+function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false, failCommentRead = false } = {}) {
   const calls = [];
   const issues = seed.map((i) => ({ labels: ['agent-ready'], status: 'To Do', comments: [], properties: {}, creator: { accountId: 'someone' }, description: '', ...i }));
   let n = 100;
@@ -41,7 +41,7 @@ function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false } = {}
     if (!i) return ok({ errorMessages: ['Issue does not exist'] }, 404);
     const sub = m[2] || '';
     if (sub === '/comment') {
-      if (req.method === 'GET') return ok({ comments: i.comments, total: i.comments.length });
+      if (req.method === 'GET') return failCommentRead ? ok({ errorMessages: ['Internal error'] }, 500) : ok({ comments: i.comments, total: i.comments.length });
       beforeComment(i, body.body);
       i.comments.push({ body: body.body });
       return ok({ id: String(i.comments.length) }, 201);
@@ -112,6 +112,11 @@ test('jira queue claim race: the first claim marker wins, and the loser moves no
   // After a release, a new claim counts again.
   const k = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [{ body: '[playbook-claim:old]' }, { body: 'The claim is withdrawn. [playbook-release]' }] }]);
   assert.strictEqual(adapter(k).queue.claim('PROJ-1', 'runner-1'), true);
+  // A runner's own withdrawal frees only its claim: the winner keeps the issue.
+  const w = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [{ body: '[playbook-claim:runner-0]' }, { body: '[playbook-claim:loser]' }, { body: '[playbook-release:loser]' }] }]);
+  assert.strictEqual(adapter(w).queue.claim('PROJ-1', 'runner-1'), false);
+  const v = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [{ body: '[playbook-claim:runner-0]' }, { body: '[playbook-release:runner-0]' }] }]);
+  assert.strictEqual(adapter(v).queue.claim('PROJ-1', 'runner-1'), true);
 });
 
 test('jira queue claim: a failed label edit withdraws the claim marker and throws', () => {
@@ -119,7 +124,22 @@ test('jira queue claim: a failed label edit withdraws the claim marker and throw
   assert.throws(() => adapter(j).queue.claim('PROJ-1', 'runner-1'), /HTTP 403 You do not have permission/);
   const bodies = j.issues[0].comments.map((c) => c.body);
   assert.strictEqual(bodies.length, 2);
-  assert.match(bodies[1], /\[playbook-release\]/);
+  assert.match(bodies[1], /\[playbook-release:runner-1\]/);
+});
+
+test('jira queue claim: a failure after the label is set withdraws the marker and the label', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }], { failCommentRead: true });
+  assert.throws(() => adapter(j).queue.claim('PROJ-1', 'runner-1'), /HTTP 500/);
+  const i = j.issues[0];
+  assert.deepStrictEqual(i.labels, ['agent-ready'], 'in-progress is removed again');
+  assert.match(i.comments[i.comments.length - 1].body, /\[playbook-release:runner-1\]/);
+  assert.ok(!j.calls.some((c) => c.method === 'POST' && /transitions/.test(c.path)));
+});
+
+test('jira queue in plan mode: reading the queue writes nothing to JIRA', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }]);
+  assert.strictEqual(adapter(j).queue.ready().length, 1);
+  assert.deepStrictEqual(j.writes(), [], 'ready() is the only call run --no-publish makes; claims and asks go to the plan (runner.test.js)');
 });
 
 test('jira queue ask: the question as a comment that releases the claim; markers and mentions in it are defused', () => {
@@ -216,8 +236,10 @@ test('queue start PROJ-123 claims the issue and starts a feature from it; a fail
     assert.match(request, /# Export to CSV[\s\S]*PROJ-123[\s\S]*Users want CSV\.[\s\S]*Acceptance criteria:\nA CSV file downloads\./);
     const i = j.issues[0];
     assert.deepStrictEqual([i.labels, i.status], [['in-progress'], 'In Progress']);
-    // Taken already: nothing more starts.
+    // Taken already: nothing more starts, and the holder's claim is not released.
+    const seen = i.comments.length;
     assert.match(s.cli(a, 'queue', 'start', 'PROJ-123').err, /claimed by another runner/);
+    assert.deepStrictEqual([i.comments.length, i.labels], [seen, ['in-progress']]);
     // A feature that cannot start (its slug is taken) releases the claim.
     assert.strictEqual(s.cli(undefined, 'feature', 'new', 'issue-proj-124', '--title', 'Taken').code, 0);
     j.issues.push({ key: 'PROJ-124', summary: 'Other', description: '', labels: [], status: 'To Do', comments: [], properties: {}, creator: {} });
@@ -225,15 +247,27 @@ test('queue start PROJ-123 claims the issue and starts a feature from it; a fail
     assert.match(again.err, /feature issue-proj-124 already exists/);
     const k = j.issues[1];
     assert.deepStrictEqual(k.labels, []);
-    assert.match(k.comments[k.comments.length - 1].body, /\[playbook-release\]/);
+    assert.match(k.comments[k.comments.length - 1].body, /\[playbook-release:[^\]]+\]/);
     // Released, it can be started again (by another slug owner, or once the feature is removed).
     assert.strictEqual(adapter(j).queue.claim('PROJ-124', 'runner-9'), true);
+    // A claim that throws after its label is set starts nothing and leaves no claim.
+    const bad = fakeQueue([{ key: 'PROJ-200', summary: 'Flaky', labels: [] }], { failCommentRead: true });
+    assert.match(s.cli(adapter(bad), 'queue', 'start', 'PROJ-200').err, /HTTP 500/);
+    assert.strictEqual(s.st().features['issue-proj-200'], undefined);
+    assert.deepStrictEqual(bad.issues[0].labels, []);
     // Without a JIRA queue it says so.
     assert.match(s.cli(undefined, 'queue', 'start', 'PROJ-1').err, /queue start needs tracker jira/);
   } finally { s.done(); }
 });
 
-test('slugFor lowercases a JIRA key', () => {
+test('slugFor makes a valid slug from any JIRA key, and different keys stay different', () => {
+  const { validSlug } = require('../lib/cli/common');
   assert.strictEqual(q.slugFor({ key: 'PROJ-7' }, true), 'issue-proj-7');
   assert.strictEqual(q.slugFor({ key: '12' }, true), 'issue-12');
+  assert.strictEqual(q.slugFor({ key: 'MY_PROJ-1' }, true), 'issue-my-proj-1');
+  // JIRA project keys have no dash, so these cannot meet; the slug must be valid for feature new.
+  const keys = ['MY_PROJ-1', 'MYPROJ-1', 'MY_PROJ-11', 'MY_PRO_J-1', 'A1_B-1', 'A1__B-1', 'A1B-1', 'PROJ-1'];
+  const slugs = keys.map((k) => q.slugFor({ key: k }, true));
+  assert.strictEqual(new Set(slugs).size, keys.length, slugs.join(' '));
+  for (const s of slugs) assert.strictEqual(validSlug(s), s);
 });

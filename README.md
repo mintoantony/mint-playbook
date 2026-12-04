@@ -555,7 +555,9 @@ write state itself.
 - **Limits.** Only `tracker github`, `tracker jira` and the local file have a queue. A claim is not released when
   its feature is done; the issue keeps `in-progress` until a person or the PR loop (L3-11) closes it.
   Locally, an item stays in `queue.md` until a person removes it, so `queue add` will not file the
-  same title again until then.
+  same title again until then. On GitHub and JIRA, claim and release markers are matched in
+  comments from any author, so anyone who can comment can block an item with a fake claim (or
+  release a claim with a fake release); a person then removes the comment.
 
 ### Bug fast lane
 
@@ -782,8 +784,9 @@ behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62), Line
   - Before each create, a JQL search finds an issue made earlier (by parent, or by summary for the
     Epic, then an exact summary match), so a lost answer never makes a duplicate. If JIRA is unreachable, calls go to
     `tracker pending` and the playbook carries on. Tokens never appear in messages.
-  - **Start from an issue.** `/mint-playbook:playbook PROJ-123` runs `playbook.js queue start
-    PROJ-123`: it claims the issue (as a runner would), starts feature `issue-proj-123` with the
+  - **Start from an issue.** `/mint-playbook:playbook PROJ-123` shows you `! node <plugin>/bin/playbook.js
+    queue start PROJ-123` to type (the approval guard denies `queue start` to an agent's shell,
+    since it claims a tracker issue). It claims the issue (as a runner would), starts feature `issue-proj-123` with the
     issue's summary as its title and the key in its branch (`branchTemplate`'s `{key}`), writes
     the description and the `tracker.acceptanceField` text to `docs/playbook/issue-proj-123/request.md`
     as the idea, and records the issue as the feature's source. If the feature cannot start, the
@@ -799,7 +802,8 @@ behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62), Line
     `tracker.trustedFilers` (comma-separated Cloud account ids or Data Center user names, for
     example the account of the CI job that runs `queue add`). Anyone who can create an issue can
     set a property on it, so unset, kind and tier are ignored and triage runs. `human` is honoured
-    from anyone, since it only holds the item for a person.
+    from anyone, since it only holds the item for a person. Properties have no author: anyone
+    with edit permission on the issue can change the preset on a trusted filer's issue.
   - **Maintain loop.** `queue add` files a band finding as a Bug (`tracker.queueType`, for example
     `Incident`) labelled `agent-ready`; the feature started from it records its key as `source`.
 - **GitLab** (`config set tracker gitlab` and `config set tracker.project group/project`, a path
