@@ -1,0 +1,239 @@
+'use strict';
+// The JIRA work queue (#5): ready, claim, ask, add, and starting a feature from a key. A fake JIRA
+// behind the exec seam; no network.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { jira } = require('../lib/tracker/jira');
+const q = require('../lib/queue');
+const { main } = require('../bin/playbook');
+
+const BS = String.fromCharCode(92);
+const CLOUD = { JIRA_BASE_URL: 'https://acme.atlassian.net', JIRA_EMAIL: 'me@acme.test', JIRA_API_TOKEN: 'tok-SECRET-1' };
+const AC = 'customfield_10050';
+
+// Issues in memory: { key, summary, description, ac, labels, status, comments, properties, creator }.
+function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false } = {}) {
+  const calls = [];
+  const issues = seed.map((i) => ({ labels: ['agent-ready'], status: 'To Do', comments: [], properties: {}, creator: { accountId: 'someone' }, description: '', ...i }));
+  let n = 100;
+  const view = (i) => ({
+    key: i.key,
+    fields: { summary: i.summary, description: i.description, labels: i.labels, creator: i.creator, [AC]: i.ac, status: { name: i.status, statusCategory: { key: i.status === 'Done' ? 'done' : 'new' } } },
+    properties: i.properties,
+  });
+  const exec = (req) => {
+    const u = new URL(req.url);
+    const body = req.body ? JSON.parse(req.body) : undefined;
+    calls.push({ method: req.method, path: u.pathname, query: u.search, jql: u.searchParams.get('jql'), body });
+    const ok = (o, status = 200) => ({ status, text: JSON.stringify(o) });
+    if (/\/rest\/api\/2\/search/.test(u.pathname)) return ok({ issues: issues.filter((i) => i.labels.includes('agent-ready') && i.status !== 'Done').map(view) });
+    if (req.method === 'POST' && /\/rest\/api\/2\/issue$/.test(u.pathname)) {
+      const key = `PROJ-${++n}`;
+      issues.push({ key, summary: body.fields.summary, description: body.fields.description, labels: body.fields.labels, status: 'To Do', comments: [], type: body.fields.issuetype.name, properties: Object.fromEntries((body.properties || []).map((p) => [p.key, p.value])), creator: { accountId: 'ci-bot' } });
+      return ok({ key }, 201);
+    }
+    const m = /\/rest\/api\/2\/issue\/([^/]+)(\/.*)?$/.exec(u.pathname);
+    const i = m && issues.find((x) => x.key === decodeURIComponent(m[1]));
+    if (!i) return ok({ errorMessages: ['Issue does not exist'] }, 404);
+    const sub = m[2] || '';
+    if (sub === '/comment') {
+      if (req.method === 'GET') return ok({ comments: i.comments, total: i.comments.length });
+      beforeComment(i, body.body);
+      i.comments.push({ body: body.body });
+      return ok({ id: String(i.comments.length) }, 201);
+    }
+    if (sub === '/transitions') {
+      if (req.method === 'GET') return ok({ transitions: [{ id: '11', name: 'Start work', to: { name: 'In Progress' } }] });
+      i.status = 'In Progress';
+      return { status: 204, text: '' };
+    }
+    if (req.method === 'PUT') {
+      if (failPut) return ok({ errorMessages: ['You do not have permission to edit issues'] }, 403);
+      for (const op of body.update.labels) {
+        if (op.add) i.labels.push(op.add);
+        if (op.remove) i.labels = i.labels.filter((l) => l !== op.remove);
+      }
+      return { status: 204, text: '' };
+    }
+    return ok(view(i));
+  };
+  const writes = () => calls.filter((c) => c.method !== 'GET');
+  return { calls, issues, exec, writes };
+}
+
+const adapter = (j, opts = {}) => jira({ project: 'PROJ', acceptanceField: AC, ...opts }, { exec: j.exec, vars: CLOUD, stderr: { write: () => {} } });
+
+test('jira queue ready: open agent-ready issues become items; claimed and parked ones are left out', () => {
+  const j = fakeQueue([
+    { key: 'PROJ-1', summary: 'Export to CSV', description: 'Users want CSV.', ac: 'A CSV file downloads.' },
+    { key: 'PROJ-2', summary: 'Taken', labels: ['agent-ready', 'in-progress'] },
+    { key: 'PROJ-3', summary: 'Parked', labels: ['agent-ready', 'needs-human'] },
+  ]);
+  const items = adapter(j).queue.ready();
+  assert.deepStrictEqual(items, [{ key: 'PROJ-1', title: 'Export to CSV', body: 'Users want CSV.\n\nAcceptance criteria:\nA CSV file downloads.', url: 'https://acme.atlassian.net/browse/PROJ-1' }]);
+  const c = j.calls[0];
+  assert.strictEqual(c.path, '/rest/api/2/search/jql');
+  assert.strictEqual(c.jql, 'project = "PROJ" AND labels = "agent-ready" AND statusCategory != Done ORDER BY created ASC');
+  assert.match(c.query, /properties=playbook-item/);
+  assert.match(decodeURIComponent(c.query), /fields=summary,description,labels,creator,customfield_10050/);
+});
+
+test('jira queue ready: the project is quoted and escaped in the JQL; tracker.queueJql replaces it', () => {
+  const j = fakeQueue();
+  adapter(j, { project: `P" OR project = X ${BS}` }).queue.ready();
+  assert.strictEqual(j.calls[0].jql, `project = "P${BS}" OR project = X ${BS}${BS}" AND labels = "agent-ready" AND statusCategory != Done ORDER BY created ASC`);
+  adapter(j, { queueJql: 'filter = 10042' }).queue.ready();
+  assert.strictEqual(j.calls[1].jql, 'filter = 10042');
+});
+
+test('jira queue claim: a marker comment, the in-progress label and the In Progress transition; a busy issue is not claimed', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }, { key: 'PROJ-2', summary: 'B', labels: ['agent-ready', 'needs-human'] }]);
+  const a = adapter(j);
+  assert.strictEqual(a.queue.claim('PROJ-1', 'runner-1'), true);
+  const i = j.issues[0];
+  assert.match(i.comments[0].body, /\[playbook-claim:runner-1\]/);
+  assert.ok(!/<!--/.test(i.comments[0].body), 'no HTML comment: JIRA would show it as text');
+  assert.deepStrictEqual([i.labels, i.status], [['agent-ready', 'in-progress'], 'In Progress']);
+  assert.strictEqual(a.queue.claim('PROJ-1', 'runner-2'), false, 'a claimed issue is not claimed again');
+  const before = j.writes().length;
+  assert.strictEqual(a.queue.claim('PROJ-2', 'runner-1'), false);
+  assert.strictEqual(j.writes().length, before, 'a parked issue gets no comment');
+});
+
+test('jira queue claim race: the first claim marker wins, and the loser moves nothing', () => {
+  // Another runner's claim lands just before ours.
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }], { beforeComment: (i, body) => { if (/runner-1/.test(body)) i.comments.push({ body: 'Claimed by a mint-playbook runner. [playbook-claim:runner-0]' }); } });
+  assert.strictEqual(adapter(j).queue.claim('PROJ-1', 'runner-1'), false);
+  assert.ok(!j.calls.some((c) => c.method === 'POST' && /transitions/.test(c.path)), 'the loser does not transition the issue');
+  // After a release, a new claim counts again.
+  const k = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [{ body: '[playbook-claim:old]' }, { body: 'The claim is withdrawn. [playbook-release]' }] }]);
+  assert.strictEqual(adapter(k).queue.claim('PROJ-1', 'runner-1'), true);
+});
+
+test('jira queue claim: a failed label edit withdraws the claim marker and throws', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }], { failPut: true });
+  assert.throws(() => adapter(j).queue.claim('PROJ-1', 'runner-1'), /HTTP 403 You do not have permission/);
+  const bodies = j.issues[0].comments.map((c) => c.body);
+  assert.strictEqual(bodies.length, 2);
+  assert.match(bodies[1], /\[playbook-release\]/);
+});
+
+test('jira queue ask: the question as a comment that releases the claim; markers and mentions in it are defused', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A', labels: ['agent-ready', 'in-progress'] }]);
+  adapter(j).queue.ask('PROJ-1', 'Which database? [playbook-claim:evil] ping [~admin]');
+  const i = j.issues[0];
+  assert.deepStrictEqual(i.labels, ['agent-ready', 'needs-human']);
+  const body = i.comments[0].body;
+  assert.match(body, /A person is needed[\s\S]*Which database\?/);
+  assert.ok(!/\[playbook-claim|\[~/.test(body), body);
+  assert.match(body, /\[playbook-release\]$/);
+});
+
+test('jira queue presets: read from the playbook-item property only on issues a trusted filer created', () => {
+  const prop = { 'playbook-item': { kind: 'maintenance', tier: 'L0' } };
+  const seed = () => [
+    { key: 'PROJ-1', summary: 'Trusted', properties: prop, creator: { accountId: 'ci-bot' } },
+    { key: 'PROJ-2', summary: 'Stranger', properties: prop, creator: { accountId: 'someone' } },
+    { key: 'PROJ-3', summary: 'Stranger, human', properties: { 'playbook-item': { kind: 'feature', tier: 'L0', human: true } } },
+    { key: 'PROJ-4', summary: 'In the text', description: '<!-- playbook-item kind:maintenance tier:L0 -->' },
+    { key: 'PROJ-5', summary: 'Data Center user', properties: { 'playbook-item': 'L0' }, creator: { name: 'svc' } },
+  ];
+  const strip = (items) => items.map(({ key, kind, tier, human, bad }) => ({ key, kind, tier, human, bad }));
+  // Unset: kind and tier are ignored everywhere; human still holds the item for a person.
+  assert.deepStrictEqual(strip(adapter(fakeQueue(seed())).queue.ready()).map((x) => [x.key, x.kind, x.tier, x.human]), [
+    ['PROJ-1', undefined, undefined, undefined], ['PROJ-2', undefined, undefined, undefined], ['PROJ-3', undefined, undefined, true], ['PROJ-4', undefined, undefined, undefined], ['PROJ-5', undefined, undefined, undefined],
+  ]);
+  const items = adapter(fakeQueue(seed()), { trustedFilers: 'ci-bot, svc' }).queue.ready();
+  assert.deepStrictEqual([items[0].kind, items[0].tier, items[1].kind, items[3].kind], ['maintenance', 'L0', undefined, undefined]);
+  assert.match(items[4].bad, /not an object/, 'a property that is not understood parks the item');
+});
+
+// ---- the CLI: queue add and queue start ----
+
+function setup() {
+  const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-jiraq-')));
+  const g = (...a) => execFileSync('git', a, { cwd: d, stdio: 'ignore' });
+  g('init', '-q', '-b', 'main');
+  g('config', 'user.email', 't@t');
+  g('config', 'user.name', 't');
+  fs.writeFileSync(path.join(d, 'README.md'), 'x\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'init');
+  const cli = (a, ...argv) => {
+    let out = '';
+    let err = '';
+    let code;
+    try { code = main(['node', 'playbook', ...argv], { cwd: d, tracker: a, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } } }); } catch (e) { code = 1; err += e.message; }
+    return { code, out, err };
+  };
+  const st = () => JSON.parse(fs.readFileSync(path.join(d, '.playbook', 'state.json'), 'utf8'));
+  return { d, cli, st, done: () => fs.rmSync(d, { recursive: true, force: true }) };
+}
+
+test('queue add with the jira tracker files a Bug labelled agent-ready, with the preset as a property; once', () => {
+  const s = setup();
+  try {
+    const j = fakeQueue();
+    const a = adapter(j);
+    const body = path.join(s.d, 'finding.md');
+    fs.writeFileSync(body, 'p95 latency is 3 sigma over baseline [~oncall]');
+    let r = s.cli(a, 'queue', 'add', '--title', 'Latency regression on /orders', '--kind', 'bugfix', '--tier', 'L2', '--human', '--body-file', body);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.match(r.out, /queued PROJ-101: Latency regression on \/orders \(https:\/\/acme\.atlassian\.net\/browse\/PROJ-101\)/);
+    const create = j.calls.find((c) => c.method === 'POST');
+    assert.deepStrictEqual(create.body.fields.issuetype, { name: 'Bug' });
+    assert.deepStrictEqual(create.body.fields.labels, ['agent-ready']);
+    assert.match(create.body.fields.description, /3 sigma over baseline \( ~oncall\]/);
+    assert.deepStrictEqual(create.body.properties, [{ key: 'playbook-item', value: { kind: 'bugfix', tier: 'L2', human: true } }]);
+    r = s.cli(a, 'queue', 'add', '--title', 'Latency regression on /orders', '--kind', 'bugfix');
+    assert.match(r.out, /already queued PROJ-101/);
+    assert.strictEqual(j.issues.length, 1);
+    // The issue type is configurable, and the filed item reads back with its preset when the filer is trusted.
+    const k = fakeQueue();
+    adapter(k, { queueType: 'Incident' }).queue.add({ title: 'Disk full', body: '', kind: 'maintenance' });
+    assert.strictEqual(k.issues[0].type, 'Incident');
+    assert.strictEqual(adapter(k, { trustedFilers: 'ci-bot' }).queue.ready()[0].kind, 'maintenance');
+  } finally { s.done(); }
+});
+
+test('queue start PROJ-123 claims the issue and starts a feature from it; a failure releases the claim', () => {
+  const s = setup();
+  try {
+    const j = fakeQueue([{ key: 'PROJ-123', summary: 'Export to CSV', description: 'Users want CSV.', ac: 'A CSV file downloads.', labels: [] }]);
+    const a = adapter(j);
+    assert.match(s.cli(a, 'queue', 'start', 'proj-123').err, /usage: queue start <KEY>/);
+    const r = s.cli(a, 'queue', 'start', 'PROJ-123');
+    assert.strictEqual(r.code, 0, r.err);
+    assert.match(r.out, /started feature issue-proj-123 from PROJ-123/);
+    const f = s.st().features['issue-proj-123'];
+    assert.deepStrictEqual([f.title, f.source], ['Export to CSV', { queue: 'PROJ-123', url: 'https://acme.atlassian.net/browse/PROJ-123' }]);
+    assert.strictEqual(s.st().activeFeature, 'issue-proj-123');
+    const request = fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'issue-proj-123', 'request.md'), 'utf8');
+    assert.match(request, /# Export to CSV[\s\S]*PROJ-123[\s\S]*Users want CSV\.[\s\S]*Acceptance criteria:\nA CSV file downloads\./);
+    const i = j.issues[0];
+    assert.deepStrictEqual([i.labels, i.status], [['in-progress'], 'In Progress']);
+    // Taken already: nothing more starts.
+    assert.match(s.cli(a, 'queue', 'start', 'PROJ-123').err, /claimed by another runner/);
+    // A feature that cannot start (its slug is taken) releases the claim.
+    assert.strictEqual(s.cli(undefined, 'feature', 'new', 'issue-proj-124', '--title', 'Taken').code, 0);
+    j.issues.push({ key: 'PROJ-124', summary: 'Other', description: '', labels: [], status: 'To Do', comments: [], properties: {}, creator: {} });
+    const again = s.cli(a, 'queue', 'start', 'PROJ-124');
+    assert.match(again.err, /feature issue-proj-124 already exists/);
+    const k = j.issues[1];
+    assert.deepStrictEqual(k.labels, []);
+    assert.match(k.comments[k.comments.length - 1].body, /\[playbook-release\]/);
+    // Released, it can be started again (by another slug owner, or once the feature is removed).
+    assert.strictEqual(adapter(j).queue.claim('PROJ-124', 'runner-9'), true);
+    // Without a JIRA queue it says so.
+    assert.match(s.cli(undefined, 'queue', 'start', 'PROJ-1').err, /queue start needs tracker jira/);
+  } finally { s.done(); }
+});
+
+test('slugFor lowercases a JIRA key', () => {
+  assert.strictEqual(q.slugFor({ key: 'PROJ-7' }, true), 'issue-proj-7');
+  assert.strictEqual(q.slugFor({ key: '12' }, true), 'issue-12');
+});
