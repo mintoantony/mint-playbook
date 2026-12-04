@@ -110,6 +110,24 @@ test('github queue: a claimed issue is refused before any comment; ask releases 
   assert.strictEqual(A.claim('7', 'runC'), true);
 });
 
+test('queue.md keys that fold alike are refused; headless agents cannot reach the queue', () => {
+  assert.throws(() => q.parse('## Q1: a\n## q1: b\n'), /two items with key q1/);
+  assert.throws(() => q.parse('## Q_1: a\n## Q-1: b\n'), /two items/);
+  assert.ok(require('../lib/relay').refusal(['queue']));
+  assert.ok(require('../lib/preflight').ALWAYS_DENY.includes('docs/playbook/queue.md'));
+  assert.match(require('../lib/guards').decideAlwaysDeny({ relMain: 'docs/playbook/Queue.md', relWt: null }), /work queue/);
+});
+
+test('github queue: a claim whose label edit fails withdraws its marker', () => {
+  const shared = { labels: ['agent-ready'], comments: [] };
+  const base = fakeGh(shared, false);
+  const A = github({}, { exec: (args, input) => { if (args[1] === 'edit') throw new Error('gh: network'); return base(args, input); } }).queue;
+  assert.throws(() => A.claim('7', 'runA'), /network/);
+  assert.match(shared.comments[1], /playbook-release/);
+  const B = github({}, { exec: fakeGh(shared, false) }).queue;
+  assert.strictEqual(B.claim('7', 'runB'), true, 'the withdrawn claim does not hold the item');
+});
+
 test('a tracker without a queue says so', () => {
   assert.throws(() => q.source('/x', { name: 'jira' }), /jira tracker has no work queue/);
 });

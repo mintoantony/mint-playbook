@@ -496,7 +496,7 @@ these:
   - the effective settings turn the sandbox on with no way out, and `excludedCommands` is empty;
   - `denyWrite` covers `.playbook/`, the policy file, `release/approved-changes.json`, the
     evidence exports, the project's `.claude/settings.json` and `.claude/settings.local.json`,
-    and every `protected` glob;
+    the work queue `docs/playbook/queue.md`, and every `protected` glob;
   - `maxRunUsd` and `maxStageUsd` are set.
 
   **Where the settings come from.**
@@ -517,7 +517,7 @@ these:
     "filesystem": {
       "denyWrite": [".playbook/**", "playbook-policy.yaml", "release/approved-changes.json",
                     "docs/playbook/*/evidence.jsonl", ".claude/settings.json",
-                    ".claude/settings.local.json"]
+                    ".claude/settings.local.json", "docs/playbook/queue.md"]
     }
   }
   ```

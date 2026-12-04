@@ -11,7 +11,7 @@ const { main } = require('../bin/playbook');
 const GOOD = {
   sandbox: {
     enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true,
-    filesystem: { denyWrite: ['.playbook/**', './playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json'] },
+    filesystem: { denyWrite: ['.playbook/**', './playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json', 'docs/playbook/queue.md'] },
   },
 };
 const CAPS = { maxRunUsd: 20, maxStageUsd: 5 };

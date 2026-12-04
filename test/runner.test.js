@@ -12,7 +12,7 @@ const BIN = path.join(__dirname, '..', 'bin', 'playbook.js');
 const SANDBOX = {
   sandbox: {
     enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true,
-    filesystem: { denyWrite: ['.playbook/**', 'playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json', 'src/auth/**'] },
+    filesystem: { denyWrite: ['.playbook/**', 'playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json', 'docs/playbook/queue.md', 'src/auth/**'] },
   },
 };
 
@@ -155,6 +155,28 @@ test('an unclear queue item parks for a person, with no feature and no guess', (
   assert.strictEqual(s.st().features['q-q1'], undefined);
   assert.match((await s.cli('queue')).out, /needs a person Q1: Which database/);
   assert.match((await s.cli('run', '--once')).out, /queue is empty/, 'a parked item is not taken again');
+}));
+
+test('a queue error ends the run like an empty queue, and a feature that cannot start parks the item', () => withSetup(async (s) => {
+  queued(s);
+  const runWith = async (tracker) => {
+    let out = '';
+    const rc = await main(['node', 'playbook', 'run', '--once'], { ...s.ctx, tracker, stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} } });
+    return { rc, out };
+  };
+  let r = await runWith({ name: 'github', queue: { ready: () => { throw new Error('gh: not logged in'); } } });
+  assert.deepStrictEqual([r.rc, /queue: gh: not logged in/.test(r.out)], [0, true], r.out);
+  // The feature's slug is taken, so feature new fails: the item parks and nothing is half-started.
+  assert.strictEqual((await s.cli('feature', 'new', 'issue-5', '--title', 'T')).code, 0);
+  const st = s.st();
+  st.features['issue-5'].parked = { reason: 'test', at: 'now' };
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+  const asked = [];
+  s.stage('triage');
+  r = await runWith({ name: 'github', queue: { ready: () => [{ key: '5', title: 'T', body: '' }], claim: () => true, ask: (k, q) => asked.push(q) } });
+  assert.strictEqual(r.rc, 0);
+  assert.match(asked[0], /could not start feature issue-5: feature issue-5 already exists/);
+  assert.strictEqual(s.st().features['issue-5'].source, undefined);
 }));
 
 test('a queue item goes to the tracker adapter, and a question is posted there', () => withSetup(async (s) => {

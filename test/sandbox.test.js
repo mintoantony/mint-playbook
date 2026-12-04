@@ -56,7 +56,7 @@ test('under srt a command cannot write the always-deny set, even paths not there
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-sbx-')));
   try {
     const box = { root, srt: ['srt'], protected: [] };
-    for (const p of ['.playbook/state.json', '.claude/settings.local.json', 'docs/playbook/f/evidence.jsonl', 'release/approved-changes.json', 'playbook-policy.yaml']) {
+    for (const p of ['.playbook/state.json', '.claude/settings.local.json', 'docs/playbook/f/evidence.jsonl', 'release/approved-changes.json', 'playbook-policy.yaml', 'docs/playbook/queue.md']) {
       const dir = path.posix.dirname(p);
       sandbox.run(`${dir === '.' ? '' : `mkdir -p ${dir}; `}echo forged > ${p}`, root, box);
       assert.ok(!fs.existsSync(path.join(root, p)), `${p} was written`);
