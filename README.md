@@ -720,11 +720,11 @@ not keep stage costs.
 ## Issue trackers
 
 Skills never talk to a tracker. The CLI calls one small adapter, and other trackers plug in
-behind it: GitHub (#4), JIRA (#5), GitLab (#60) and more (#6).
+behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62) and more (#6).
 
 - **Choosing a tracker.** `config set tracker <name>` picks the adapter. The default is `none`, where every call
   is a no-op, so a project without a tracker behaves exactly as before. The adapters are `none`,
-  `github`, `jira` and `gitlab`; `config set` refuses names that do not exist yet. Adapter options are keys such as
+  `github`, `jira`, `gitlab` and `azure`; `config set` refuses names that do not exist yet. Adapter options are keys such as
   `config set tracker.repo owner/name` or `tracker.project KEY`.
 - **GitHub** (`config set tracker github`, optional `tracker.repo owner/name`; otherwise the
   checkout's own repository). It works through the `gh` CLI and its login (`gh auth login`):
@@ -801,6 +801,39 @@ behind it: GitHub (#4), JIRA (#5), GitLab (#60) and more (#6).
 
   Not supported yet: GitLab Epics (a Premium feature) for the feature, merge requests through
   `glab`, and `.gitlab-ci.yml` templates for tests, evals and review (#6).
+- **Azure DevOps Boards** (`config set tracker azure`, `config set tracker.org
+  https://dev.azure.com/<org>` and `config set tracker.project "<project name>"`). It uses the
+  Azure DevOps REST API 7.1:
+  - **Credentials:** a personal access token in `AZURE_DEVOPS_PAT`, or `AZURE_DEVOPS_EXT_PAT` (the
+    variable the `az` CLI reads), sent as basic auth with an empty user. Give it the scope
+    **Work Items (Read & write)** and nothing more, for the one organization. It comes only from the
+    environment, never from config, and never appears in messages.
+  - **Organization:** `tracker.org` must be `https://dev.azure.com/<org>` or
+    `https://<org>.visualstudio.com`. For Azure DevOps Server, also set `tracker.server` to its host
+    (for example `tfs.example.com`) and `tracker.org` to the collection URL
+    (`https://tfs.example.com/tfs/DefaultCollection`); any other host is refused, so a mistyped
+    URL never receives the token. https only (plain http only for `localhost` or `127.0.0.1` named
+    in `tracker.server`). Redirects are refused; point `tracker.org` at the final address.
+  - **Project:** the project name (letters, digits, spaces, `_ . -`, up to 64 characters).
+
+  The feature becomes an Epic with `intent.md` as its description, each requirement a User Story
+  under it, and each task a Task under the User Story of the first requirement it covers (under the
+  Epic if it covers none). The parent is set as a `System.LinkTypes.Hierarchy-Reverse` relation in
+  the same create. Every item is tagged `playbook`. Options: `tracker.epicType`,
+  `tracker.requirementType`, `tracker.taskType` (defaults `Epic`, `User Story`, `Task`, the Agile
+  process; Scrum would use `Product Backlog Item`) and the state names `tracker.newState`,
+  `tracker.activeState`, `tracker.resolvedState`, `tracker.closedState` (defaults `New`, `Active`,
+  `Resolved`, `Closed`).
+  - Gate requests, approvals, rejections, reopens, the release and a pull request's link are added
+    to the Epic's discussion.
+  - Approving the tasks gate moves the Epic and its Tasks to `activeState`; a done task gets a
+    comment and moves to `closedState`; the release moves the Epic to `closedState`. A state the
+    process refuses warns and leaves the item as it is. Any other event warns and changes nothing.
+  - Before each User Story or Task is created, a WIQL query finds one made earlier (exact title, its
+    type, the `playbook` tag and the same parent), so a lost answer never makes a duplicate.
+
+  Not supported yet: pull requests through `az repos`, `azure-pipelines.yml` templates (#6), the
+  `az boards` CLI as a transport, and Microsoft Entra tokens instead of a PAT.
 - **Interface.** Every adapter call returns `{ key, url }`. The calls are `createEpic`,
   `createItem`, `link`, `transition`, `comment` and `find`. An optional `onEvent(name, data)`
   decides what a playbook event means to that tracker.
