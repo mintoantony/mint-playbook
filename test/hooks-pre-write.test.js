@@ -171,6 +171,8 @@ test('unit: decide functions', () => {
   assert.strictEqual(guards.decideTestEdit({ relWt: 'test/a.js', activeTask: { kind: 'task', lockedTests: ['test/a.js'] } }), null);
   assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.js', content: 'xoxb-1234567890-abc' }));
   assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.js', content: 'sk-' + 'a'.repeat(32) }));
+  // An Anthropic key: the hyphens after sk- defeat the generic pattern.
+  assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.js', content: 'key = "sk-' + 'ant-api03-' + 'Ab_c-D'.repeat(15) + '"' }));
   // JIRA / Atlassian: Cloud API tokens, admin keys, Bitbucket app passwords, an assigned Data Center PAT.
   assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.js', content: 'token = "ATA' + 'TT3xFfGF0' + 'aB_-'.repeat(10) + '=1A2B3C4D"' }));
   assert.ok(guards.decideSecrets({ toolName: 'Write', relMain: 'a.js', content: 'ATC' + 'TT3xFfGN0' + 'x'.repeat(30) }));

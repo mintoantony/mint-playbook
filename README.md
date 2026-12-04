@@ -922,8 +922,10 @@ repository. Each run takes one step: `run --once`.
     something or opened the PR. A PR that is merged or closed is left alone, so a deleted branch
     is not pushed again. It refuses, and parks the feature, when the branch's diff against the
     remote default branch touches a control path (a workflow pushed with the write token could
-    take it) or adds text matching H4's secret patterns. Such a branch is pushed by a person. A
-    branch name that is the base, only digits or not a plain ref name is refused too;
+    take it) or adds text matching H4's secret patterns. Such a branch is pushed by a person; an
+    open PR for it gets a `playbook/policy` failure with the reason, and the runner's next PR
+    loop step parks the feature with the same check instead of waiting for the push. A branch
+    name that is the base, only digits or not a plain ref name is refused too;
   - posts questions with `<!--`, `-->` and `@` mentions removed;
   - posts the planned `failure` statuses, which can only block. A planned `success` is never
     posted from the plan;

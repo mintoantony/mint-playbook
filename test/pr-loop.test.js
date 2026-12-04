@@ -656,3 +656,74 @@ test('publish --state unpacks only plain files under .playbook/ and docs/playboo
     }
   } finally { fs.rmSync(file, { force: true }); o.done(); s.done(); }
 });
+// ---- Review round 2 ----
+
+const ANT_KEY = `sk-${'ant-api03-'}${'Ab_c-D'.repeat(15)}`;
+
+test('publish refuses a branch that adds an Anthropic key, and fails the open PR\'s status', () => {
+  const s = setup();
+  const g = (...a) => execFileSync('git', a, { cwd: s.d, stdio: 'ignore' });
+  g('checkout', '-q', 'playbook/x');
+  fs.writeFileSync(path.join(s.d, 'src', 'cfg.js'), `module.exports = '${ANT_KEY}';\n`);
+  g('add', '.');
+  g('commit', '-q', '-m', 'leak');
+  g('checkout', '-q', 'main');
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    const r = publish(s, stubGh(s.sha), {});
+    assert.strictEqual(r.rc, 1);
+    assert.strictEqual(o.remoteHead(), null, 'not pushed');
+    assert.match(s.feat().parked.reason, /looks like a secret/);
+    assert.strictEqual(r.statuses.length, 1, 'the open PR gets a failure status');
+    assert.ok(r.statuses[0].includes('state=failure') && r.statuses[0].includes(`repos/{owner}/{repo}/statuses/${s.sha}`));
+  } finally { o.done(); s.done(); }
+});
+
+test('with a plan, local commits that publish would refuse park instead of waiting', () => {
+  const s = setup({ files: ['src/a.js', '.github/workflows/w.yml'] });
+  try {
+    const old = s.sha;
+    const g = (...a) => execFileSync('git', a, { cwd: s.d, stdio: 'ignore' });
+    g('checkout', '-q', 'playbook/x');
+    fs.writeFileSync(path.join(s.d, 'src', 'a.js'), 'z\n');
+    g('commit', '-q', '-am', 'fix');
+    g('checkout', '-q', 'main');
+    const res = prLoop.step(s.d, 'x', { gh: stubGh(old), plan: [], fetch: () => null, log: () => {}, park: (reason) => park(s.d, 'x', { action: 'pr-loop', gate: null }, reason), ctx: {} });
+    assert.strictEqual(res, 'parked');
+    assert.match(s.feat().parked.reason, /publish will not push playbook\/x: it changes a control path/);
+  } finally { s.done(); }
+});
+
+test('publish --state refuses a truncated archive, a backslash name, and a write through a symbolic link', () => {
+  const zlib = require('node:zlib');
+  const s = setup();
+  const file = `${s.d}-state.tgz`;
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-outside-'));
+  const run = (gz) => {
+    fs.writeFileSync(file, gz);
+    let out = '';
+    const rc = main(['node', 'playbook', 'publish', '--state', file], { cwd: s.d, gh: stubGh(s.sha), stdout: { write: () => {} }, stderr: { write: (x) => { out += x; } } });
+    return { rc, out };
+  };
+  try {
+    const whole = zlib.gunzipSync(tarGz([{ name: '.playbook/big', data: 'b'.repeat(600) }]));
+    let r = run(zlib.gzipSync(whole.subarray(0, 512 + 100)));
+    assert.deepStrictEqual([r.rc, /truncated/.test(r.out)], [1, true], r.out);
+    r = run(tarGz([{ name: 'docs/playbook\\x.md', data: 'x' }]));
+    assert.deepStrictEqual([r.rc, /not a clean relative path/.test(r.out)], [1, true], r.out);
+    let linked = true;
+    fs.rmSync(path.join(s.d, 'docs', 'playbook'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(s.d, 'docs'), { recursive: true });
+    try { fs.symlinkSync(outside, path.join(s.d, 'docs', 'playbook'), 'junction'); } catch { linked = false; }
+    if (linked) {
+      r = run(tarGz([{ name: 'docs/playbook/x/a.md', data: 'x' }]));
+      assert.deepStrictEqual([r.rc, /docs[\\/]playbook is a symbolic link/.test(r.out)], [1, true], r.out);
+      assert.deepStrictEqual(fs.readdirSync(outside), [], 'nothing written through the link');
+    }
+  } finally {
+    fs.rmSync(file, { force: true });
+    try { fs.unlinkSync(path.join(s.d, 'docs', 'playbook')); } catch { /* not linked */ }
+    fs.rmSync(outside, { recursive: true, force: true });
+    s.done();
+  }
+});
