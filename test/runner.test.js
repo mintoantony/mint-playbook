@@ -196,6 +196,94 @@ test('a queue item goes to the tracker adapter, and a question is posted there',
   assert.match(out, /queue 12: needs a person/);
 }));
 
+// L3-13: items filed with a preset kind and tier.
+function presetQueue(s, fields) {
+  queued(s);
+  fs.writeFileSync(path.join(s.d, 'docs', 'playbook', 'queue.md'), `# Queue\n\n## Q1: Update x from 1.0.0 to 1.0.1\n${fields}\n\nnpm outdated.\n`);
+}
+
+test('a preset kind and tier start the feature with no triage stage', () => withSetup(async (s) => {
+  presetQueue(s, 'kind: maintenance\ntier: L0');
+  s.stage('fail');
+  const r = await s.cli('run', '--once');
+  assert.match(r.out, /queue Q1: started feature q-q1 \(maintenance, L0\)/, r.out);
+  assert.strictEqual(s.calls().length, 0, 'no claude stage');
+  assert.deepStrictEqual([s.st().features['q-q1'].risk.kind, s.st().features['q-q1'].risk.proposed], ['maintenance', 'L0']);
+  assert.notStrictEqual(s.st().features['q-q1'].lane, 'bug', 'a maintenance item stays in the normal lane');
+}));
+
+test('a preset bugfix item goes to the bug lane', () => withSetup(async (s) => {
+  presetQueue(s, 'kind: bugfix\ntier: L1');
+  assert.match((await s.cli('run', '--once')).out, /started feature q-q1 \(bugfix, L1\)/);
+  assert.strictEqual(s.st().features['q-q1'].lane, 'bug');
+}));
+
+test('triage keeps a preset kind and gives the tier when none is preset', () => withSetup(async (s) => {
+  presetQueue(s, 'kind: maintenance\n');
+  s.stage('triage'); // answers bugfix, L2
+  assert.match((await s.cli('run', '--once')).out, /started feature q-q1 \(maintenance, L2\)/);
+}));
+
+test('triage never lowers a preset tier', () => withSetup(async (s) => {
+  presetQueue(s, 'tier: L3');
+  s.stage('triage'); // answers bugfix, L2
+  assert.match((await s.cli('run', '--once')).out, /started feature q-q1 \(bugfix, L3\)/);
+}));
+
+test('a human item (a 3-sigma finding) parks for a person and never starts', () => withSetup(async (s) => {
+  presetQueue(s, 'kind: maintenance\ntier: L1\nhuman: true');
+  s.stage('triage');
+  const r = await s.cli('run', '--once');
+  assert.match(r.out, /queue Q1: needs a person \(This item was filed for a person/);
+  assert.strictEqual(s.calls().length, 0);
+  assert.strictEqual(s.st().features['q-q1'], undefined);
+  assert.match((await s.cli('queue')).out, /needs a person Q1/);
+  // On GitHub the same marker parks the issue through ask (needs-human).
+  const asked = [];
+  const body = '<!-- playbook-item kind:maintenance tier:L1 human -->';
+  const tracker = { name: 'github', queue: { ready: () => [{ key: '9', title: 'Spike', body, url: 'u', ...require('../lib/queue').marker(body) }], claim: () => true, ask: (k, q) => asked.push(k) } };
+  await main(['node', 'playbook', 'run', '--once'], { ...s.ctx, tracker, stdout: { write: () => {} }, stderr: { write: () => {} } });
+  assert.deepStrictEqual(asked, ['9']);
+}));
+
+test('queue add and deps --queue file items; both are refused through the relay', () => withSetup(async (s) => {
+  const io = () => { let out = ''; return { stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} }, get out() { return out; } }; };
+  fs.writeFileSync(path.join(s.d, 'finding.md'), 'error_rate 2 of 3 beyond 2 sigma');
+  let o = io();
+  assert.strictEqual(await main(['node', 'playbook', 'queue', 'add', '--title', 'Control band 2sigma on error_rate', '--kind', 'maintenance', '--tier', 'L1', '--body-file', 'finding.md'], { ...s.ctx, ...o }), 0);
+  assert.match(o.out, /^queued Q1: Control band 2sigma/);
+  o = io();
+  await main(['node', 'playbook', 'queue', 'add', '--title', 'Control band 2sigma on error_rate', '--kind', 'maintenance'], { ...s.ctx, ...o });
+  assert.match(o.out, /^already queued Q1/);
+  assert.notStrictEqual((await s.cli('queue', 'add', '--title', 'x', '--kind', 'chore')).code, 0);
+  assert.notStrictEqual((await s.cli('queue', 'add', '--title', 'x', '--kind', 'maintenance', '--tier', 'L5')).code, 0);
+  // deps: lists without --queue, files with it, and only when package.json exists.
+  const npmCalls = [];
+  const npm = (a) => {
+    npmCalls.push(a[0]);
+    return a[0] === 'outdated' ? JSON.stringify({ lodash: { current: '4.17.20', wanted: '4.17.21', latest: '4.17.21' } }) : JSON.stringify({ vulnerabilities: {} });
+  };
+  o = io();
+  await main(['node', 'playbook', 'deps'], { ...s.ctx, npm, ...o });
+  assert.deepStrictEqual([o.out, npmCalls.length], ['no package.json; nothing to check\n', 0]);
+  fs.writeFileSync(path.join(s.d, 'package.json'), '{}');
+  o = io();
+  await main(['node', 'playbook', 'deps'], { ...s.ctx, npm, ...o });
+  assert.match(o.out, /found \(L0\) Update lodash from 4\.17\.20 to 4\.17\.21[\s\S]*deps --queue/);
+  for (let i = 0; i < 2; i++) { o = io(); await main(['node', 'playbook', 'deps', '--queue'], { ...s.ctx, npm, ...o }); }
+  assert.match(o.out, /^already queued Q2: Update lodash/);
+  const items = require('../lib/queue').parse(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'queue.md'), 'utf8'));
+  assert.deepStrictEqual(items.map((i) => [i.key, i.kind, i.tier]), [['Q1', 'maintenance', 'L1'], ['Q2', 'maintenance', 'L0']]);
+  const relay = require('../lib/relay');
+  assert.ok(relay.refusal(['queue', 'add']) && relay.refusal(['deps', '--queue']));
+  // A failed npm is never an all-clear.
+  const run = async (fake) => { const x = io(); let err = ''; const rc = await main(['node', 'playbook', 'deps'], { ...s.ctx, npm: fake, ...x, stderr: { write: (e) => { err += e; } } }); return { rc, out: x.out, err }; };
+  let r = await run((a) => (a[0] === 'outdated' ? JSON.stringify({ error: { code: 'ENOLOCK', summary: 'no lockfile' } }) : '{}'));
+  assert.deepStrictEqual([r.rc !== 0, /no lockfile/.test(r.err), /no outdated/.test(r.out)], [true, true, false]);
+  r = await run((a) => (a[0] === 'outdated' ? '{}' : JSON.stringify({ error: { summary: 'registry down' } })));
+  assert.deepStrictEqual([r.rc, /vulnerabilities were not checked/.test(r.err), /audit findings/.test(r.out)], [1, true, false]);
+}));
+
 test('run refuses to start when preflight fails', () => withSetup(async (s) => {
   fs.rmSync(path.join(s.d, '.claude', 'settings.json'));
   const r = await s.cli('run', '--once');

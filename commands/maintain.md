@@ -1,5 +1,5 @@
 ---
-description: Turn a production signal (control-band finding or incident) into a new playbook feature that stops at the intent gate
+description: Turn a production signal into work - a control-band finding into a maintenance item in the work queue, or an incident to fix now into a new feature that stops at the intent gate
 argument-hint: [finding file or incident description]
 ---
 
