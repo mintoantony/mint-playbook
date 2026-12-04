@@ -796,7 +796,8 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
 
 In every mode, `tasks coverage [--json]` maps each requirement (`R1`, `R2`, ... in `spec.md`) to
 the tasks that cover it and the files in their `tests:` lists, and names the requirements no test
-covers. Only `strict` treats an untested requirement as an error. The verifier runs it after each
+covers. A requirement covered only by the bootstrap task `T0`, which names no tests, is untested.
+Only `strict` treats an untested requirement as an error. The verifier runs it after each
 wave and reports the untested requirements. `progress` writes the time of each task's first red
 run and last green run into `progress.md` (`-` when there is none).
 
@@ -811,13 +812,19 @@ node <plugin>/bin/playbook.js config set coverageMin 80
 ```
 
 After the suite passes its baseline check, `suite check` runs the coverage command and fails when
-no total is found or the total is below `coverageMin`. The command's exit code is ignored, since
-tests that already failed at the baseline make many coverage tools exit non-zero. The total is
-read with one rule: take the last output line that contains `All files`, `TOTAL` or `Statements`
-(any case); on it, the first number followed by `%`, or else the first number after that word.
-This reads istanbul, nyc, c8 and jest (`All files | 85.5 | ...`, `Statements : 85.5% ...`),
-`node --test --experimental-test-coverage` (`# all files | 92.31 | ...`) and coverage.py
-(`TOTAL 120 10 92%`). For other tools, wrap the command so it prints such a line.
+no total is found, the total is below `coverageMin`, or the command was killed or could not run
+(exit 126 or 127). Other non-zero exits are ignored, since tests that already failed at the
+baseline make many coverage tools exit non-zero. The total comes from the first output line that
+is one of these rows, each starting the line after optional `#`, spaces, `|` or `-`:
+
+- `All files | 85.5 | ...` (any case): the first cell after it. This is the istanbul, nyc, c8 and
+  jest table and `node --test --experimental-test-coverage` (`# all files | 92.31 | ...`).
+- `TOTAL ... 92%`: the percentage at the end of the line (coverage.py).
+- `Statements : 85.5% ...`: the istanbul text summary.
+
+The value must be 0 to 100. A label inside a test name or a file name never counts, and a number
+with no `%` counts only in the `All files` cell. For other tools, wrap the command so it prints
+such a row.
 
 ## Templates
 
