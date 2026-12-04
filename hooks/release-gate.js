@@ -32,8 +32,12 @@ function approvedChanges(root) {
 
 // Optional (config tracker.changeStatuses, comma-separated): the change ticket must be a JIRA
 // issue in one of those statuses. It fails closed: another tracker or no answer from JIRA denies.
+// A hook that times out does not block, so JIRA gets TICKET_TIMEOUT_MS, well inside the hook's 10 s
+// (hooks.json) with room for two node start-ups. An unparseable config.json throws: onError denies.
 // ctx is the tracker seam ({ tracker }) for tests.
+const TICKET_TIMEOUT_MS = 4000;
 function ticketCheck(root, ctx = {}) {
+  ctx = { timeoutMs: TICKET_TIMEOUT_MS, ...ctx };
   const cfg = readJson(path.join(paths.stateDir(root), 'config.json'), {}) || {};
   const raw = cfg['tracker.changeStatuses'];
   const want = String(raw || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);

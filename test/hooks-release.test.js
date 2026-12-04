@@ -149,6 +149,38 @@ test('ticketCheck: off without tracker.changeStatuses; checks the JIRA status; f
   assert.match(ticketCheck(d)('CHG-1'), /the tracker is github; the change ticket check needs tracker jira/);
 }));
 
+test('hook: a JIRA that accepts and never answers is denied well inside the 10 s hook timeout', async () => {
+  // The kernel completes the connection from the listen backlog while spawnSync blocks this process.
+  const server = require('node:net').createServer(() => { /* never answers */ });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    withRepo(true, (d) => {
+      fs.mkdirSync(path.join(d, 'release'));
+      fs.writeFileSync(path.join(d, 'release', 'approved-changes.json'), JSON.stringify([{ ticket: 'CHG-1', version: '1.0' }]));
+      fs.writeFileSync(path.join(d, '.playbook', 'config.json'), JSON.stringify({ tracker: 'jira', 'tracker.project': 'PROJ', 'tracker.changeStatuses': 'Approved' }));
+      const t0 = Date.now();
+      const r = spawnSync(process.execPath, [path.join(root, 'hooks', 'release-gate.js')], {
+        input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'mcp__deploy-prod__release', cwd: d, tool_input: { version: '1.0', ticket: 'CHG-1' } }),
+        encoding: 'utf8', timeout: 20000, env: { ...process.env, JIRA_BASE_URL: `http://127.0.0.1:${server.address().port}`, JIRA_PAT: 'pat-SECRET-5', JIRA_EMAIL: '', JIRA_API_TOKEN: '' },
+      });
+      const ms = Date.now() - t0;
+      const o = JSON.parse(r.stdout).hookSpecificOutput;
+      assert.strictEqual(o.permissionDecision, 'deny');
+      assert.match(o.permissionDecisionReason, /JIRA did not answer: .*no answer in 4 s/);
+      assert.ok(ms < 8000, `denied after ${ms} ms; the hook timeout is 10 s`);
+    });
+  } finally { server.close(); }
+});
+
+test('hook: an unparseable config.json denies prod', () => withRepo(true, (d) => {
+  fs.mkdirSync(path.join(d, 'release'));
+  fs.writeFileSync(path.join(d, 'release', 'approved-changes.json'), JSON.stringify([{ ticket: 'CHG-1', version: '1.0' }]));
+  fs.writeFileSync(path.join(d, '.playbook', 'config.json'), '{"tracker.changeStatuses": "Approved",');
+  const o = hook(d, 'mcp__deploy-prod__release', { version: '1.0', ticket: 'CHG-1' });
+  assert.strictEqual(o.permissionDecision, 'deny');
+  assert.match(o.permissionDecisionReason, /invalid JSON/);
+}));
+
 test('hook: with tracker.changeStatuses set and JIRA unreachable, prod is denied', () => withRepo(true, (d) => {
   fs.mkdirSync(path.join(d, 'release'));
   fs.writeFileSync(path.join(d, 'release', 'approved-changes.json'), JSON.stringify([{ ticket: 'CHG-1', version: '1.0' }]));
