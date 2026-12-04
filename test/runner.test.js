@@ -31,7 +31,7 @@ process.exit(r.status === null ? 1 : r.status);
 const STUB = `
 const fs = require('fs'); const path = require('path'); const { spawnSync } = require('child_process');
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, headless: process.env.PLAYBOOK_HEADLESS, root: process.env.PLAYBOOK_HEADLESS_ROOT, relay: !!process.env.PLAYBOOK_RELAY }) + '\\n');
+fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, headless: process.env.PLAYBOOK_HEADLESS, root: process.env.PLAYBOOK_HEADLESS_ROOT, relay: !!process.env.PLAYBOOK_RELAY, ghToken: !!(process.env.GH_TOKEN || process.env.GITHUB_TOKEN) }) + '\\n');
 const pb = (...a) => spawnSync(process.execPath, [process.env.STUB_BIN, ...a], { encoding: 'utf8' });
 const mode = process.env.STUB_MODE;
 const cost = Number(process.env.STUB_COST || '1');
@@ -194,6 +194,30 @@ test('a queue item goes to the tracker adapter, and a question is posted there',
   assert.strictEqual(rc, 0);
   assert.deepStrictEqual(asked, [['12', 'Which database should it use?']]);
   assert.match(out, /queue 12: needs a person/);
+}));
+
+// L3-12: in GitHub Actions the runner job holds a read-only token and writes nothing to GitHub.
+test('run --no-publish claims and asks nothing itself, keeps the gh token from Claude, and writes the plan', () => withSetup(async (s) => {
+  const st = s.st();
+  st.features.x.parked = { reason: 'test', at: 'now' };
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+  const writes = [];
+  const item = { key: '12', title: 'Something', body: '', url: 'u' };
+  const tracker = { name: 'github', queue: { ready: () => [item], claim: (...a) => writes.push(['claim', ...a]), ask: (...a) => writes.push(['ask', ...a]) } };
+  s.stage('question');
+  const saved = process.env.GH_TOKEN;
+  process.env.GH_TOKEN = 'read-only-token';
+  let out = '';
+  try {
+    const rc = await main(['node', 'playbook', 'run', '--once', '--no-publish'], { ...s.ctx, tracker, stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} } });
+    assert.strictEqual(rc, 0, out);
+  } finally { if (saved === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = saved; }
+  assert.deepStrictEqual(writes, [], 'no claim or question reaches GitHub from the runner job');
+  assert.strictEqual(s.calls()[0].ghToken, false, 'the stage does not get the gh token');
+  const plan = JSON.parse(fs.readFileSync(path.join(s.d, '.playbook', 'publish.json'), 'utf8'));
+  assert.deepStrictEqual(plan.queue.map((q) => q.claim || q.ask), ['12', '12']);
+  assert.strictEqual(plan.queue[1].question, 'Which database should it use?');
+  assert.deepStrictEqual(plan.pr, []);
 }));
 
 // L3-13: items filed with a preset kind and tier.

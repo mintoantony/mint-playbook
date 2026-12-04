@@ -57,7 +57,7 @@ function setup({ files = ['src/a.js'], policy = POLICY, localPolicy = null, keep
 }
 
 const PR_URL = 'https://github.com/o/r/pull/9';
-// A stub gh for one PR. o overrides: view, checks, threads, diff, merge, status.
+// A stub gh for one PR. o overrides: view, checks, threads, diff, merge, status, noPr.
 function stubGh(sha, o = {}) {
   const calls = [];
   const pr = { number: 9, url: PR_URL, state: 'OPEN', isDraft: false, headRefOid: sha, baseRefName: 'main', isCrossRepository: false, reviewDecision: '', ...(o.view || {}) };
@@ -65,7 +65,10 @@ function stubGh(sha, o = {}) {
     calls.push(args);
     const a = args.join(' ');
     if (a.startsWith('pr view') && args.includes('url')) return { code: 0, out: JSON.stringify({ url: PR_URL }), err: '' };
+    if (a.startsWith('pr view') && o.noPr) return { code: 1, out: '', err: 'no pull requests found for branch "playbook/x"' };
     if (a.startsWith('pr view')) return { code: 0, out: JSON.stringify(pr), err: '' };
+    if (a.startsWith('pr create')) return { code: 0, out: `${PR_URL}\n`, err: '' };
+    if (a.startsWith('pr comment')) return { code: 0, out: `${PR_URL}#issuecomment-1\n`, err: '' };
     if (a.startsWith('pr checks')) return { code: 0, out: JSON.stringify('checks' in o ? o.checks : [{ name: 'test', bucket: 'pass' }]), err: '' };
     if (a.startsWith('api graphql')) return { code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: o.threads || [] } } } } }), err: '' };
     if (a.startsWith('pr diff')) return { code: 0, out: (o.diff || ['src/a.js']).join('\n') + '\n', err: '' };
@@ -385,4 +388,342 @@ test('policy: fixTasks and autoMerge never apply above L1', () => {
   assert.deepStrictEqual(['L0', 'L1', 'L2', 'L3'].map((t) => pol.mayAutoMerge(p, t, false)), [true, true, false, false]);
   assert.strictEqual(pol.mayAddFixTasks(pol.ALL_HUMAN, 'L0'), false);
   assert.throws(() => pol.parse('- tier: L0\n  fixTasks: yes'), /fixTasks must be true or false/);
+});
+
+// ---- L3-12: run --no-publish leaves the writes in a plan; publish re-checks and does them ----
+
+const NO_WRITE = /^(api -X|pr (merge|create|comment|edit|review)|issue (edit|comment|create))/;
+
+test('with a plan, the PR loop sends no status and no merge; it plans them at the checked sha', () => {
+  const s = setup();
+  try {
+    const gh = stubGh(s.sha);
+    const plan = [];
+    const res = prLoop.step(s.d, 'x', { gh, plan, fetch: () => null, log: () => {}, park: () => assert.fail('no park'), ctx: {} });
+    assert.strictEqual(res, 'planned');
+    assert.deepStrictEqual(gh.calls.map((c) => c.join(' ')).filter((c) => NO_WRITE.test(c)), [], 'no GitHub write');
+    assert.deepStrictEqual(plan.map((e) => [e.status || 'merge', e.sha]), [['success', s.sha], ['merge', s.sha]]);
+    assert.strictEqual(s.feat().pr, undefined, 'not recorded as merged: publish merges it');
+  } finally { s.done(); }
+});
+
+test('with a plan, a blocked PR plans a failure status and parks; local commits ahead of the PR wait for publish', () => {
+  const s = setup();
+  try {
+    const plan = [];
+    const gh = stubGh(s.sha, { view: { isDraft: true } });
+    assert.strictEqual(prLoop.step(s.d, 'x', { gh, plan, fetch: () => null, log: () => {}, park: (reason) => park(s.d, 'x', { action: 'pr-loop', gate: null }, reason), ctx: {} }), 'parked');
+    assert.deepStrictEqual(plan.map((e) => e.status), ['failure']);
+    assert.deepStrictEqual(gh.calls.filter((c) => NO_WRITE.test(c.join(' '))), []);
+  } finally { s.done(); }
+  const s2 = setup();
+  try {
+    const old = execFileSync('git', ['rev-parse', 'playbook/x~1'], { cwd: s2.d }).toString().trim();
+    const res = prLoop.step(s2.d, 'x', { gh: stubGh(old), plan: [], fetch: () => null, log: () => {}, park: () => assert.fail('no park'), ctx: {} });
+    assert.strictEqual(res, 'wait');
+  } finally { s2.done(); }
+});
+
+// A bare origin holding main (with the policy) and, when pushed, playbook/x.
+function withRemote(s, { pushBranch = true } = {}) {
+  const bare = `${s.d}-origin.git`;
+  execFileSync('git', ['init', '-q', '--bare', bare], { stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a, { cwd: s.d, stdio: 'ignore' });
+  g('remote', 'add', 'origin', bare);
+  g('push', '-q', 'origin', 'main');
+  if (pushBranch) g('push', '-q', 'origin', 'playbook/x');
+  g('fetch', '-q', 'origin');
+  const remoteHead = () => { try { return execFileSync('git', ['rev-parse', 'refs/heads/playbook/x'], { cwd: bare, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return null; } };
+  return { remoteHead, done: () => fs.rmSync(bare, { recursive: true, force: true }) };
+}
+
+function publish(s, gh, plan, extra = {}) {
+  fs.writeFileSync(path.join(s.d, '.playbook', 'publish.json'), JSON.stringify({ at: 'now', queue: [], pr: [], ...plan }));
+  let out = '';
+  const rc = main(['node', 'playbook', 'publish'], { cwd: s.d, gh, stdout: { write: (x) => { out += x; } }, stderr: { write: (x) => { out += x; } }, ...extra });
+  for (const c of gh.calls) assert.doesNotMatch(c.join(' '), APPROVE, 'publish never approves a PR');
+  return { rc, out, merges: gh.calls.filter((c) => c[0] === 'pr' && c[1] === 'merge'), statuses: gh.calls.filter((c) => c[0] === 'api' && c[1] === '-X') };
+}
+
+test('publish merges a planned PR only after the PR loop checks pass again at the planned sha', () => {
+  const s = setup();
+  const o = withRemote(s);
+  try {
+    const gh = stubGh(s.sha);
+    const r = publish(s, gh, { pr: [{ slug: 'x', sha: s.sha, status: 'success' }, { slug: 'x', sha: s.sha, merge: { number: 9, strategy: 'merge', tier: 'L0' } }] });
+    assert.strictEqual(r.rc, 0, r.out);
+    assert.deepStrictEqual(r.merges, [['pr', 'merge', '9', '--merge', '--match-head-commit', s.sha]]);
+    assert.strictEqual(r.statuses.length, 1, 'only the PR loop posts success, once');
+    assert.strictEqual(s.feat().pr.state, 'merged');
+  } finally { o.done(); s.done(); }
+});
+
+test('publish refuses a planned merge whose sha or conditions no longer hold', () => {
+  const s = setup();
+  const o = withRemote(s);
+  try {
+    let r = publish(s, stubGh(s.sha), { pr: [{ slug: 'x', sha: 'a'.repeat(40), merge: { number: 9 } }] });
+    assert.strictEqual(r.rc, 1);
+    assert.strictEqual(r.merges.length, 0);
+    assert.match(r.out, /merge refused: the runner checked aaaaaaa/);
+    // The sha holds, but the PR is now a draft: the PR loop parks it and nothing merges.
+    r = publish(s, stubGh(s.sha, { view: { isDraft: true } }), { pr: [{ slug: 'x', sha: s.sha, merge: { number: 9 } }] });
+    assert.strictEqual(r.rc, 1);
+    assert.strictEqual(r.merges.length, 0);
+    assert.match(s.feat().parked.reason, /the PR is a draft/);
+    // An entry for an unknown feature or without a sha is refused.
+    r = publish(s, stubGh(s.sha), { pr: [{ slug: 'nope', sha: s.sha, status: 'failure' }, { slug: 'x', sha: 'HEAD', status: 'failure' }] });
+    assert.strictEqual(r.statuses.length, 0);
+    assert.match(r.out, /plan entry refused/);
+  } finally { o.done(); s.done(); }
+});
+
+test('publish posts planned failure statuses, never a planned success', () => {
+  const s = setup();
+  const o = withRemote(s);
+  try {
+    const r = publish(s, stubGh(s.sha), { pr: [{ slug: 'x', sha: s.sha, status: 'success', description: 'forged' }, { slug: 'x', sha: s.sha, status: 'failure', description: '(f) CI is not green' }] });
+    assert.strictEqual(r.rc, 0, r.out);
+    assert.strictEqual(r.statuses.length, 1);
+    assert.ok(r.statuses[0].includes('state=failure') && r.statuses[0].includes(`repos/{owner}/{repo}/statuses/${s.sha}`));
+  } finally { o.done(); s.done(); }
+});
+
+test('publish pushes a released branch, opens its PR and posts the evidence anchor', () => {
+  const s = setup({ keepLedger: true });
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    const gh = stubGh(s.sha, { noPr: true });
+    const r = publish(s, gh, {});
+    assert.strictEqual(r.rc, 0, r.out);
+    assert.strictEqual(o.remoteHead(), s.sha, 'pushed');
+    const create = gh.calls.find((c) => c[0] === 'pr' && c[1] === 'create');
+    assert.deepStrictEqual(create.slice(0, 8), ['pr', 'create', '--base', 'main', '--head', 'playbook/x', '--title', 'X']);
+    const f = s.feat();
+    const comment = gh.calls.find((c) => c[0] === 'pr' && c[1] === 'comment');
+    assert.ok(comment && comment.join(' ').includes(`${f.evidence.count} ${f.evidence.head}`), 'anchor posted');
+    // Nothing new the next time: no second PR and no second anchor.
+    const again = stubGh(s.sha);
+    assert.strictEqual(publish(s, again, {}).rc, 0);
+    assert.deepStrictEqual(again.calls.map((c) => c.slice(0, 2).join(' ')), ['pr view']);
+  } finally { o.done(); s.done(); }
+});
+
+test('publish makes the planned queue claims and questions through the tracker', () => {
+  const s = setup();
+  const o = withRemote(s);
+  try {
+    const seen = [];
+    const tracker = { name: 'github', queue: { claim: (k, by) => { seen.push(['claim', k, by]); return k === '12'; }, ask: (k, q) => seen.push(['ask', k, q]) } };
+    const r = publish(s, stubGh(s.sha), { queue: [{ claim: '12', runner: 'r 1' }, { claim: '13', runner: 'r1' }, { ask: '14', question: 'Which one?' }] }, { tracker });
+    assert.deepStrictEqual(seen, [['claim', '12', 'r-1'], ['claim', '13', 'r1'], ['ask', '14', 'Which one?']]);
+    assert.strictEqual(r.rc, 1, 'a lost claim is reported');
+    assert.match(r.out, /queue 13: another runner holds it/);
+  } finally { o.done(); s.done(); }
+});
+
+test('publish needs a plan, and a headless stage cannot run it', () => {
+  const s = setup();
+  try {
+    let out = '';
+    assert.strictEqual(main(['node', 'playbook', 'publish'], { cwd: s.d, stdout: { write: () => {} }, stderr: { write: (x) => { out += x; } } }), 1);
+    assert.match(out, /no publish plan/);
+    assert.match(require('../lib/relay').refusal(['publish']), /not a headless agent/);
+  } finally { s.done(); }
+});
+// ---- Review round 1: what publish refuses to push, and the state archive ----
+
+test('publish refuses to push a branch that changes a control path, and parks it', () => {
+  const s = setup({ files: ['src/a.js', '.github/workflows/steal.yml'] });
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    const gh = stubGh(s.sha, { noPr: true });
+    const r = publish(s, gh, { pr: [{ slug: 'x', sha: s.sha, merge: { number: 9 } }] });
+    assert.strictEqual(r.rc, 1);
+    assert.strictEqual(o.remoteHead(), null, 'not pushed');
+    assert.strictEqual(r.merges.length, 0);
+    assert.ok(!gh.calls.some((c) => c[1] === 'create'), 'no PR');
+    assert.match(s.feat().parked.reason, /publish did not push playbook\/x: it changes a control path \(\.github\/workflows\/steal\.yml is a control path\)/);
+  } finally { o.done(); s.done(); }
+});
+
+test('publish refuses to push a branch whose diff adds a secret', () => {
+  const s = setup();
+  const g = (...a) => execFileSync('git', a, { cwd: s.d, stdio: 'ignore' });
+  g('checkout', '-q', 'playbook/x');
+  fs.writeFileSync(path.join(s.d, 'src', 'b.js'), `const t = '${'gh' + 'p_'}${'a'.repeat(36)}';\n`);
+  g('add', '.');
+  g('commit', '-q', '-m', 'leak');
+  g('checkout', '-q', 'main');
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    const r = publish(s, stubGh(s.sha, { noPr: true }), {});
+    assert.strictEqual(r.rc, 1);
+    assert.strictEqual(o.remoteHead(), null, 'not pushed');
+    assert.match(s.feat().parked.reason, /looks like a secret/);
+  } finally { o.done(); s.done(); }
+});
+
+test('publish refuses a branch named like an option, made of digits, or the base; and a malformed anchor', () => {
+  for (const branch of ['-x', '123', 'main']) {
+    const s = setup();
+    const o = withRemote(s, { pushBranch: false });
+    try {
+      state.update(s.d, (st) => { st.features.x.branch = branch; });
+      const gh = stubGh(s.sha, { noPr: true });
+      const r = publish(s, gh, {});
+      assert.strictEqual(r.rc, 1, branch);
+      assert.match(r.out, /not pushed/, branch);
+      assert.deepStrictEqual(gh.calls, [], `${branch}: no gh call`);
+    } finally { o.done(); s.done(); }
+  }
+  const s = setup({ keepLedger: true });
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    state.update(s.d, (st) => { st.features.x.evidence.head = 'sha256:nothex `@someone`'; });
+    const gh = stubGh(s.sha, { noPr: true });
+    const r = publish(s, gh, {});
+    assert.strictEqual(r.rc, 1);
+    assert.match(r.out, /evidence anchor not posted/);
+    assert.ok(!gh.calls.some((c) => c[1] === 'comment'));
+  } finally { o.done(); s.done(); }
+});
+
+test('publish strips markers and @mentions from a question it posts', () => {
+  const s = setup();
+  const o = withRemote(s);
+  try {
+    const seen = [];
+    const tracker = { name: 'github', queue: { claim: () => true, ask: (k, q) => seen.push(q) } };
+    publish(s, stubGh(s.sha), { queue: [{ ask: '14', question: 'Ask @alice <!-- playbook-claim:x --> now' }] }, { tracker });
+    assert.deepStrictEqual(seen, ['Ask alice  playbook-claim:x  now']);
+  } finally { o.done(); s.done(); }
+});
+
+// A minimal tar.gz writer: entries { name, type ('0' file, '5' dir, '1' hard link, '2' symlink), data, link }.
+function tarGz(entries) {
+  const zlib = require('node:zlib');
+  const blocks = [];
+  for (const e of entries) {
+    const data = Buffer.from(e.data || '');
+    const h = Buffer.alloc(512);
+    h.write(e.name, 0, 100);
+    h.write('0000644\0', 100);
+    h.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124);
+    h.write('        ', 148);
+    h.write(e.type || '0', 156);
+    if (e.link) h.write(e.link, 157, 100);
+    h.write('ustar\0', 257);
+    h.write('00', 263);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(blocks));
+}
+
+test('publish --state unpacks only plain files under .playbook/ and docs/playbook/, or refuses it all', () => {
+  const s = setup();
+  const o = withRemote(s);
+  const file = path.join(`${s.d}-state.tgz`);
+  const plan = JSON.stringify({ at: 'now', queue: [], pr: [] });
+  const run = (entries) => {
+    fs.writeFileSync(file, tarGz(entries));
+    let out = '';
+    const rc = main(['node', 'playbook', 'publish', '--state', file], { cwd: s.d, gh: stubGh(s.sha), stdout: { write: (x) => { out += x; } }, stderr: { write: (x) => { out += x; } } });
+    return { rc, out };
+  };
+  try {
+    const long = `docs/playbook/x/${'l'.repeat(120)}.md`; // GNU tar: an 'L' entry carries the long name
+    const good = run([{ name: '.playbook/', type: '5' }, { name: '.playbook/publish.json', data: plan }, { name: 'docs/playbook/x/note.md', data: 'n' },
+      { name: '././@LongLink', type: 'L', data: `${long}\0` }, { name: long.slice(0, 99), data: 'long' }]);
+    assert.strictEqual(good.rc, 0, good.out);
+    assert.strictEqual(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'note.md'), 'utf8'), 'n');
+    assert.strictEqual(fs.readFileSync(path.join(s.d, ...long.split('/')), 'utf8'), 'long');
+    const marker = { name: '.playbook/marker', data: 'm' };
+    for (const [bad, why] of [
+      [{ name: '.playbook/link', type: '2', link: '/etc/passwd' }, /not a plain file or directory \(type 2\)/],
+      [{ name: '.playbook/hard', type: '1', link: 'README.md' }, /type 1/],
+      [{ name: '/etc/cron.d/x', data: 'x' }, /not a clean relative path/],
+      [{ name: '.playbook/../../x', data: 'x' }, /not a clean relative path/],
+      [{ name: '.git/hooks/pre-push', data: 'x' }, /outside \.playbook\/ and docs\/playbook\//],
+      [{ name: 'src/a.js', data: 'x' }, /outside/],
+    ]) {
+      const r = run([marker, bad]);
+      assert.strictEqual(r.rc, 1, bad.name);
+      assert.match(r.out, /state archive refused, nothing published/);
+      assert.match(r.out, why, bad.name);
+      assert.ok(!fs.existsSync(path.join(s.d, '.playbook', 'marker')), `${bad.name}: nothing written`);
+    }
+  } finally { fs.rmSync(file, { force: true }); o.done(); s.done(); }
+});
+// ---- Review round 2 ----
+
+const ANT_KEY = `sk-${'ant-api03-'}${'Ab_c-D'.repeat(15)}`;
+
+test('publish refuses a branch that adds an Anthropic key, and fails the open PR\'s status', () => {
+  const s = setup();
+  const g = (...a) => execFileSync('git', a, { cwd: s.d, stdio: 'ignore' });
+  g('checkout', '-q', 'playbook/x');
+  fs.writeFileSync(path.join(s.d, 'src', 'cfg.js'), `module.exports = '${ANT_KEY}';\n`);
+  g('add', '.');
+  g('commit', '-q', '-m', 'leak');
+  g('checkout', '-q', 'main');
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    const r = publish(s, stubGh(s.sha), {});
+    assert.strictEqual(r.rc, 1);
+    assert.strictEqual(o.remoteHead(), null, 'not pushed');
+    assert.match(s.feat().parked.reason, /looks like a secret/);
+    assert.strictEqual(r.statuses.length, 1, 'the open PR gets a failure status');
+    assert.ok(r.statuses[0].includes('state=failure') && r.statuses[0].includes(`repos/{owner}/{repo}/statuses/${s.sha}`));
+  } finally { o.done(); s.done(); }
+});
+
+test('with a plan, local commits that publish would refuse park instead of waiting', () => {
+  const s = setup({ files: ['src/a.js', '.github/workflows/w.yml'] });
+  try {
+    const old = s.sha;
+    const g = (...a) => execFileSync('git', a, { cwd: s.d, stdio: 'ignore' });
+    g('checkout', '-q', 'playbook/x');
+    fs.writeFileSync(path.join(s.d, 'src', 'a.js'), 'z\n');
+    g('commit', '-q', '-am', 'fix');
+    g('checkout', '-q', 'main');
+    const res = prLoop.step(s.d, 'x', { gh: stubGh(old), plan: [], fetch: () => null, log: () => {}, park: (reason) => park(s.d, 'x', { action: 'pr-loop', gate: null }, reason), ctx: {} });
+    assert.strictEqual(res, 'parked');
+    assert.match(s.feat().parked.reason, /publish will not push playbook\/x: it changes a control path/);
+  } finally { s.done(); }
+});
+
+test('publish --state refuses a truncated archive, a backslash name, and a write through a symbolic link', () => {
+  const zlib = require('node:zlib');
+  const s = setup();
+  const file = `${s.d}-state.tgz`;
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-outside-'));
+  const run = (gz) => {
+    fs.writeFileSync(file, gz);
+    let out = '';
+    const rc = main(['node', 'playbook', 'publish', '--state', file], { cwd: s.d, gh: stubGh(s.sha), stdout: { write: () => {} }, stderr: { write: (x) => { out += x; } } });
+    return { rc, out };
+  };
+  try {
+    const whole = zlib.gunzipSync(tarGz([{ name: '.playbook/big', data: 'b'.repeat(600) }]));
+    let r = run(zlib.gzipSync(whole.subarray(0, 512 + 100)));
+    assert.deepStrictEqual([r.rc, /truncated/.test(r.out)], [1, true], r.out);
+    r = run(tarGz([{ name: 'docs/playbook\\x.md', data: 'x' }]));
+    assert.deepStrictEqual([r.rc, /not a clean relative path/.test(r.out)], [1, true], r.out);
+    let linked = true;
+    fs.rmSync(path.join(s.d, 'docs', 'playbook'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(s.d, 'docs'), { recursive: true });
+    try { fs.symlinkSync(outside, path.join(s.d, 'docs', 'playbook'), 'junction'); } catch { linked = false; }
+    if (linked) {
+      r = run(tarGz([{ name: 'docs/playbook/x/a.md', data: 'x' }]));
+      assert.deepStrictEqual([r.rc, /docs[\\/]playbook is a symbolic link/.test(r.out)], [1, true], r.out);
+      assert.deepStrictEqual(fs.readdirSync(outside), [], 'nothing written through the link');
+    }
+  } finally {
+    fs.rmSync(file, { force: true });
+    try { fs.unlinkSync(path.join(s.d, 'docs', 'playbook')); } catch { /* not linked */ }
+    fs.rmSync(outside, { recursive: true, force: true });
+    s.done();
+  }
 });

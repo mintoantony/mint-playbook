@@ -1,0 +1,196 @@
+name: Playbook runner
+
+# The mint-playbook headless runner (L3-12), on a schedule and when an issue gets agent-ready.
+# Two jobs, so Claude never holds a write token:
+# - runner: runs `playbook.js run --once --no-publish` with a read-only token. It pushes nothing
+#   and posts nothing; it writes what it would post to .playbook/publish.json.
+# - publish: never installs or runs Claude. It holds the write token, and `playbook.js publish`
+#   re-checks the plan and does the writes (queue claims, push, PR, evidence anchor, the
+#   playbook/policy status, merge).
+# The runner's state (.playbook/, the checkout and its branches) is kept in the Actions cache
+# between runs. This file is a control path: a change to it is reviewed by a person.
+# Kill switch: set the repository variable PLAYBOOK_STOP to any value, or disable this workflow.
+
+on:
+  schedule:
+    - cron: '17 * * * *' # hourly; Edit to taste
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      feature:
+        description: 'Resume a parked feature: its slug (leave empty to just run)'
+        required: false
+      answer:
+        description: 'Resume: your answer to its question'
+        required: false
+
+# Two runs never overlap in this repository.
+concurrency:
+  group: playbook-runner
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  PLUGIN_REPO: mintoantony/mint-playbook
+  PLUGIN_REF: master # Edit: pin a mint-playbook tag or commit
+
+jobs:
+  runner:
+    if: vars.PLAYBOOK_STOP == '' && (github.event_name != 'issues' || github.event.label.name == 'agent-ready')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PLUGIN_REPO }}
+          ref: ${{ env.PLUGIN_REF }}
+          path: plugin
+          persist-credentials: false
+      - name: Restore the runner state
+        id: state
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/work.tgz
+          key: playbook-runner-${{ github.run_id }}
+          restore-keys: playbook-runner-
+      - name: Unpack the runner state
+        if: steps.state.outputs.cache-matched-key != ''
+        run: mkdir work && tar -xzf "$RUNNER_TEMP/work.tgz" -C work
+      - uses: actions/checkout@v4
+        if: steps.state.outputs.cache-matched-key == ''
+        with:
+          path: work
+          fetch-depth: 0
+          persist-credentials: false # no token in .git/config, where a stage could read it
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the sandbox and Claude Code
+        run: |
+          sudo apt-get install -y bubblewrap socat ripgrep
+          # Ubuntu 24.04's AppArmor limits unprivileged user namespaces, which bubblewrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; fi
+          npm install -g @anthropic-ai/sandbox-runtime@0.0.83 @anthropic-ai/claude-code
+          srt -c true
+          # Every claude the runner starts loads the plugin, so its hooks guard each stage.
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec "%s" --plugin-dir "%s" "$@"\n' "$(command -v claude)" "$GITHUB_WORKSPACE/plugin" > "$RUNNER_TEMP/bin/claude"
+          chmod +x "$RUNNER_TEMP/bin/claude"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Prepare the checkout
+        working-directory: work
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only in this job
+          MAX_RUN_USD: ${{ vars.PLAYBOOK_MAX_RUN_USD }}
+          MAX_STAGE_USD: ${{ vars.PLAYBOOK_MAX_STAGE_USD }}
+        run: |
+          pb() { node "$GITHUB_WORKSPACE/plugin/bin/playbook.js" "$@"; }
+          gh auth setup-git # git reads with GH_TOKEN; the runner keeps it out of Claude's stages
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -c core.hooksPath=/nonexistent fetch -q origin
+          git remote set-head origin --auto
+          # A restored checkout moves its default branch up to the remote's.
+          git -c core.hooksPath=/nonexistent merge -q --ff-only "$(git symbolic-ref --short refs/remotes/origin/HEAD)" || echo "::warning::the default branch could not be fast-forwarded"
+          if [ ! -f .playbook/state.json ]; then
+            mkdir -p .playbook
+            echo '{"version":1,"activeFeature":null,"features":{}}' > .playbook/state.json
+            pb config set tracker github
+            pb config set tracker.assign false # the Actions token cannot be an assignee
+            # Edit: add the config your project needs, e.g. pb config set test 'npm test'
+          fi
+          # The cost caps come from repository variables; unset, the run fails here.
+          pb config set maxRunUsd "$MAX_RUN_USD"
+          pb config set maxStageUsd "$MAX_STAGE_USD"
+          rm -f .playbook/publish.json
+      - name: Resume a parked feature
+        if: github.event_name == 'workflow_dispatch' && inputs.feature != ''
+        working-directory: work
+        env:
+          FEATURE: ${{ inputs.feature }}
+          ANSWER: ${{ inputs.answer }}
+        run: node "$GITHUB_WORKSPACE/plugin/bin/playbook.js" resume --feature "$FEATURE" "$ANSWER"
+      - name: Run one step, without GitHub writes
+        id: run
+        working-directory: work
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }} # read-only; not passed to Claude
+        run: node "$GITHUB_WORKSPACE/plugin/bin/playbook.js" run --once --no-publish
+      - name: Pack the state and the hand-off
+        if: always() && steps.run.outcome != 'skipped'
+        working-directory: work
+        run: |
+          tar -czf "$RUNNER_TEMP/work.tgz" .
+          mkdir -p "$RUNNER_TEMP/handoff"
+          tar --format=gnu -czf "$RUNNER_TEMP/handoff/state.tgz" .playbook $(ls -d docs/playbook 2>/dev/null)
+          git bundle create "$RUNNER_TEMP/handoff/branches.bundle" --branches
+      - name: Save the runner state
+        if: steps.run.outcome == 'success' # a failed or cancelled run does not replace the saved state
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/work.tgz
+          key: playbook-runner-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.run.outcome != 'skipped'
+        with:
+          name: playbook-handoff
+          path: ${{ runner.temp }}/handoff
+          retention-days: 3
+
+  # No Claude here: only the plugin, the hand-off and the write token.
+  publish:
+    needs: runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PLUGIN_REPO }}
+          ref: ${{ env.PLUGIN_REF }}
+          path: plugin
+          persist-credentials: false
+      # A fresh checkout: no git config or hook from the runner job is used with the write token.
+      # Pushes and merges made with GITHUB_TOKEN start no workflows (CI would not run on the PR):
+      # set the PLAYBOOK_PUBLISH_TOKEN secret to a GitHub App or fine-grained token instead. Give
+      # it contents, pull requests, issues and commit statuses write, and NEVER the workflows
+      # permission: publish pushes agent-written branches with it (it also refuses control paths).
+      - uses: actions/checkout@v4
+        with:
+          path: work
+          fetch-depth: 0
+          persist-credentials: false # git gets the token from gh, in the Publish step only
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: playbook-handoff
+          path: ${{ runner.temp }}/handoff
+      - name: Publish
+        working-directory: work
+        env:
+          GH_TOKEN: ${{ secrets.PLAYBOOK_PUBLISH_TOKEN || github.token }}
+        run: |
+          gh auth setup-git # git uses GH_TOKEN through gh; .git/config keeps no token
+          git remote set-head origin --auto
+          git checkout -q --detach
+          git -c core.hooksPath=/nonexistent fetch -q "$RUNNER_TEMP/handoff/branches.bundle" '+refs/heads/*:refs/heads/*'
+          # No tar: publish reads the archive itself and takes only plain files under
+          # .playbook/ and docs/playbook/; a link, an absolute path or ".." refuses it all.
+          node "$GITHUB_WORKSPACE/plugin/bin/playbook.js" publish --state "$RUNNER_TEMP/handoff/state.tgz"
