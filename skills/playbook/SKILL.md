@@ -52,6 +52,14 @@ Run `playbook.js next --json` and branch on the result.
 - **`no active feature`.** The user cleared it with `feature use --none`. With an idea in `$ARGUMENTS`, derive a slug and title (as above), run `playbook.js feature new <slug> --title "<title>"` and go to 2. With a slug, run `playbook.js feature use <slug>` and go to 2. With nothing, ask one question: continue one of the features (their slugs are the keys of `features` in `.playbook/state.json`), or build something new; then do as above.
 - **`state unreadable`.** Show the error and stop. The user fixes or removes `.playbook/state.json`.
 
+**A JIRA key.** When `$ARGUMENTS` is a JIRA issue key (`PROJ-123`: capitals, a dash, digits), the issue is the idea. If the active feature is not `done`, ask the continue-or-new question first. Then show the user this command to type at the prompt (a hook denies `queue start` to you, because it claims a tracker issue), with the plugin path and key filled in, and `--bug` added when the issue is a defect report:
+
+```
+! node "<skill base dir>/../../bin/playbook.js" queue start <KEY>
+```
+
+It works with or without state: it claims the issue, creates and activates feature `issue-<key>` (the key lowercased, other characters as dashes), and writes the issue's summary, description and acceptance criteria to `docs/playbook/issue-<key>/request.md`. Wait for the user. If it failed (not `tracker jira`, issue claimed, JIRA unreachable), stop. Otherwise go to 2; at `write-intent`, give `capture-intent` the request file as the idea.
+
 ## 2. Loop
 
 Run `playbook.js next --json`. It prints `{feature, stage, gate, action, doc, reason?}`. Do the row for `action`, then run `next` again. Stop where the row says stop.

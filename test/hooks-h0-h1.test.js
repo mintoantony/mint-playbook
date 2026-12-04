@@ -53,7 +53,8 @@ test('guards.decideApprovalCommand', () => {
   assert.strictEqual(guards.decideApprovalCommand('node bin/playbook.js request spec'), null);
   assert.strictEqual(guards.decideApprovalCommand(undefined), null);
   // L3-13: the agent never files work for the runner; a person or CI does.
-  for (const c of ['node bin/playbook.js queue add --title t --kind maintenance', 'node "C:/x/playbook.js" "queue" add --title t', 'node playbook.js deps --queue', 'node playbook.js deps --x --queue']) {
+  // #5: nor does it claim a tracker issue with queue start.
+  for (const c of ['node bin/playbook.js queue add --title t --kind maintenance', 'node "C:/x/playbook.js" "queue" add --title t', 'node playbook.js deps --queue', 'node playbook.js deps --x --queue', 'node bin/playbook.js queue start OTHER-1', 'node "C:/x/playbook.js" queue "start" PROJ-123 --bug']) {
     assert.match(guards.decideApprovalCommand(c), /queued only by a person/, c);
   }
   for (const c of ['node bin/playbook.js queue', 'node bin/playbook.js queue list', 'node bin/playbook.js deps']) assert.strictEqual(guards.decideApprovalCommand(c), null, c);
