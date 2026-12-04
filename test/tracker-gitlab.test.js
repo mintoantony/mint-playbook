@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const tr = require('../lib/tracker');
 const { gitlab, checkProject } = require('../lib/tracker/gitlab');
 const guards = require('../lib/guards');
@@ -141,7 +141,7 @@ test('gitlab links: a refused link becomes one task-list line in the feature', (
   assert.match(err.text(), /issue link #2 to #1 failed \(GitLab POST projects\/g%2Fp\/issues\/2\/links: HTTP 403 403 Forbidden\); listed in #1's description instead/);
 });
 
-test('gitlab events: gate news on the feature, tasks approved labels doing, merge and release close, unknown warns', () => {
+test('gitlab events: gate news on the feature, tasks approved labels doing, task-done closes the task, release closes the feature, unknown warns', () => {
   const g = fakeGitlab();
   const err = sink();
   const a = gitlab({ project: '42' }, { exec: g.rest, glab: g.noGlab, vars: REST, stderr: err });
@@ -167,6 +167,26 @@ test('gitlab events: gate news on the feature, tasks approved labels doing, merg
   assert.strictEqual(g.calls.length, n, 'an unknown event sends nothing');
   assert.match(err.text(), /event deploy has no meaning for GitLab; ignored/);
   assert.throws(() => a.transition('1', 'Shipped'), /unknown issue state Shipped/);
+});
+
+test('gitlab real transport: a redirect is refused and the token never reaches its target', async () => {
+  // The server runs in its own process: the adapter's request blocks this one.
+  const srv = spawn(process.execPath, ['-e', `const h=require('node:http');const s=h.createServer((q,r)=>{
+if(q.url.startsWith('/target')){process.stdout.write('HIT '+(q.headers['private-token']||'')+'\\n');r.end('{}');return;}
+r.writeHead(302,{Location:'http://127.0.0.1:'+s.address().port+'/target'});r.end();});
+s.listen(0,'127.0.0.1',()=>process.stdout.write('PORT '+s.address().port+'\\n'));`]);
+  let out = '';
+  srv.stdout.on('data', (d) => { out += d; });
+  try {
+    const port = await new Promise((ok, no) => {
+      const t = setInterval(() => { const m = /PORT (\d+)/.exec(out); if (m) { clearInterval(t); ok(m[1]); } }, 20);
+      srv.on('exit', () => { clearInterval(t); no(new Error('server exited')); });
+    });
+    const a = gitlab({ project: 'g/p' }, { glab: fakeGitlab().noGlab, vars: { GITLAB_TOKEN: TOKEN, GITLAB_HOST: `http://127.0.0.1:${port}` } });
+    assert.throws(() => a.comment('1', 'hi'), (e) => /GitLab POST projects\/g%2Fp\/issues\/1\/notes: HTTP 302 redirect refused/.test(e.message) && !e.message.includes('SECRET'));
+    await new Promise((ok) => setTimeout(ok, 100));
+    assert.doesNotMatch(out, /HIT/, 'the redirect target was never called');
+  } finally { srv.kill(); }
 });
 
 test('gitlab transport: glab api when glab is logged in, otherwise REST with GITLAB_TOKEN', () => {
