@@ -680,9 +680,12 @@ these commands. They use the `gh` CLI and its login.
   it; squash merges add it too). The subject is unchanged.
 - **`pr checks [--wait <min>]`** reads the PR's checks and polls until none is pending, for at
   most the given minutes (capped at 120). Each failing or cancelled check is proposed as a fix task
-  `F<n>`, and the command exits 1: the release is not finished while CI fails.
+  `F<n>`, and the command exits 1, also when other checks are still running: the release is not
+  finished while CI fails. Exit 2 means checks are still running at the deadline and none has
+  failed yet; exit 0 means CI passed or reported no checks.
 - **`pr comments`** reads the PR's unresolved review threads (GraphQL `reviewThreads`). Only
-  comments whose author is the repository's OWNER, a MEMBER or a COLLABORATOR count. Every other
+  comments whose author is the repository's OWNER or a COLLABORATOR count. An organisation MEMBER
+  does not, since a member may have no write access to the repository. Every other
   comment is printed as `untrusted, skipped` and never used, since it is untrusted input. Resolved
   threads are skipped. Each counted thread is proposed as a fix task that owns the commented file.
 - **Proposals are only printed.** A person adds them with `--add`, which needs `--proof <cmd>`
