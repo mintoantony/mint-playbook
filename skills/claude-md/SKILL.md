@@ -73,7 +73,20 @@ Ask the user ONE multiple-choice question: which of these to propose (any combin
 
 Tell the user the CI/CD variables each chosen file names in its header (`ANTHROPIC_API_KEY`, and for the review `GITLAB_REVIEW_TOKEN` scoped to the `claude-review` environment).
 
-Skip any file whose target already exists in the project root (for example `.github/workflows/evals.yml`, `.gitlab/ci/evals.yml` or `evals/run-evals.js`) and tell the user which were skipped. Declined choices are not written.
+**Bitbucket.** When `git remote get-url <remote>` names `bitbucket.org`, ask once whether the CI runs on Bitbucket Pipelines or GitHub; when the user picks Bitbucket, offer Bitbucket Pipelines steps instead of (b) and (c), and do not offer (d), which has no Bitbucket version. Bitbucket reads one root file, so all steps are in `<skill base dir>/templates/bitbucket/bitbucket-pipelines.yml`, as `definitions: steps:` anchors (`&tests`, `&policy-check`, `&claude-review`, `&claude-review-post`, `&evals`) that the pipelines refer to:
+
+- (b) the `policy-check`, `claude-review` and `claude-review-post` steps; (c) the `evals` step and the `evals-nightly` custom pipeline; (e) Tests: the `tests` step, with its setup and test lines replaced by the commands from step 2, and its `branches:` key set to the default branch.
+- With no root `bitbucket-pipelines.yml`: write the template to `bootstrap/bitbucket-pipelines.yml`, keeping only the chosen steps and their references.
+- When a root `bitbucket-pipelines.yml` exists, write the merged file instead, with all existing content kept, and show the user a diff summary:
+  - `image:`: Keep the project's root `image:` and do not change it. Every template step names its own `image:`, so it does not depend on the root one.
+  - `definitions:`: With an existing `definitions:`, add the new steps under its `steps:` list (create `steps:` when it has only `services:` or `caches:`). Never write a second `definitions:` key. Anchors must come before their aliases, so when the project's `definitions:` comes after `pipelines:`, move it, unchanged, above `pipelines:`.
+  - `pipelines: pull-requests:`: With an existing `pull-requests:` section, append the new `- step:` references to the end of every pattern's list, `'**'` included, so the steps run whichever pattern a pull request's source branch matches. Add a `'**'` pattern when there is none. Never write a second `pull-requests:` or `pipelines:` key. Without a `pull-requests:` section, add the template's under the existing `pipelines:`.
+  - `branches:` and `custom:`: When `pipelines: branches:` already has an entry for the default branch, leave it as it is and do not add the template's. Add `evals-nightly` under an existing `custom:`.
+  - Name clashes: a step anchor (`tests`, `policy-check`, `claude-review`, `claude-review-post`, `evals`), a step `name:` with one of those names, or a custom pipeline named `evals-nightly` already in the file: skip that template step and its references, and tell the user. Skip `claude-review-post` whenever `claude-review` is skipped.
+
+Tell the user the variables the template names in its header: the secured repository variable `ANTHROPIC_API_KEY`, and for the review a Test deployment environment named `claude-review` with the secured deployment variable `BITBUCKET_REVIEW_TOKEN`.
+
+Skip any file whose target already exists in the project root (for example `.github/workflows/evals.yml`, `.gitlab/ci/evals.yml` or `evals/run-evals.js`; the root `bitbucket-pipelines.yml` is merged, not skipped) and tell the user which were skipped. Declined choices are not written.
 
 ## 6. Report
 

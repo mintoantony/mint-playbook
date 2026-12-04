@@ -1266,6 +1266,8 @@ Shipped under `skills/*/templates/`. The bootstrap proposes them, and each one i
 - `playbook`: `playbook-runner.yml`, the scheduled runner in GitHub Actions (see Scheduled runs
   in GitHub Actions).
 - GitLab CI: `gitlab/` folders in `claude-md`, `evals` and `pr-review` (see GitLab CI).
+- Bitbucket Pipelines: `claude-md/templates/bitbucket/bitbucket-pipelines.yml` (see Bitbucket
+  Pipelines).
 
 ### GitLab CI
 
@@ -1326,6 +1328,90 @@ tests and the policy check required, turn on "Pipelines must succeed" for merge 
   comment; it needs a webhook listener, as the GitLab CI/CD guide describes.
 - The `playbook/policy` commit status. The PR loop posts it, and the PR loop runs on GitHub only.
 - The templates have not been run on a real GitLab instance yet.
+
+### Bitbucket Pipelines
+
+When the repository's remote is on `bitbucket.org`, the bootstrap asks whether CI runs on
+Bitbucket Pipelines and then offers Bitbucket steps instead of the GitHub workflows. Bitbucket
+reads one root file, so the template `claude-md/templates/bitbucket/bitbucket-pipelines.yml`
+holds every step as a `definitions: steps:` anchor, and the pipelines refer to them. The
+bootstrap keeps only the steps you chose. If the project already has a `bitbucket-pipelines.yml`,
+it merges into it: the project's `image:` is kept, the steps join the existing `definitions:`,
+the references are appended to every `pull-requests:` pattern, and a step whose name is already
+taken is skipped and reported. `bitbucket-pipelines.yml` is a control path, so the change is at
+least `L2`.
+
+| Step | Runs on | What it does |
+|---|---|---|
+| `tests` | every pull request, and the default branch | the project's setup and test commands |
+| `policy-check` | every pull request | `scripts/policy/*.sh` and `.claude/skills/*/check.sh` |
+| `evals` | pull requests that change `CLAUDE.md`, `.claude/` or `evals/`; the `evals-nightly` custom pipeline | `node evals/run-evals.js` |
+| `claude-review` | every pull request | a Claude review of the PR diff, written to `review.md` |
+| `claude-review-post` | after `claude-review` | posts `review.md` as a PR comment |
+
+**Setup.** Copy the file (the bootstrap does it through `T0`) and set the branch under
+`branches:` to the default branch. Then:
+
+1. Repository settings > Pipelines > Repository variables: add `ANTHROPIC_API_KEY`, Secured.
+2. Repository settings > Access tokens: create a repository access token with only the
+   **Pull requests: Read** scope. Bitbucket's API asks for that scope (`pullrequest`) to add a
+   comment to a pull request.
+3. Repository settings > Deployments: add a Test environment named `claude-review`, and on it
+   the deployment variable `BITBUCKET_REVIEW_TOKEN` (the token), Secured.
+4. For the nightly evals, add a schedule (Pipelines > Schedules) that runs `evals-nightly`.
+5. To make the tests and the policy check required, add a merge check that needs passing
+   builds (Repository settings > Merge checks).
+
+| Variable | Kind | Used by |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | repository variable, Secured | `claude-review`, `evals` |
+| `BITBUCKET_REVIEW_TOKEN` | deployment variable of `claude-review`, Secured | `claude-review-post` |
+| `CLAUDE_REVIEW_MAX_USD` | repository variable, optional | `claude-review` (`--max-budget-usd`, default 2) |
+
+**Security.** The steps follow the GitHub and GitLab versions:
+
+- Least privilege. Bitbucket has no `permissions:` block. A step that clones can
+  [push back to the repository](https://support.atlassian.com/bitbucket-cloud/docs/push-back-to-your-repository/)
+  through the git origin Bitbucket sets up, within the branch permissions; the templates do not
+  scope that. Claude runs without Bash, so it cannot use it. The only API token is
+  `BITBUCKET_REVIEW_TOKEN`: only the `claude-review-post` step names the `claude-review`
+  deployment, so only it gets the token, the counterpart of GitLab's environment-scoped
+  variable. The token can only read pull requests and comment on them.
+- The review is split in two steps. `claude-review` runs Claude with only the Read, Grep and
+  Glob tools, `--max-turns 30`, `--max-budget-usd` and `max-time: 30`, and writes `review.md`.
+  It fails if it can see `BITBUCKET_REVIEW_TOKEN`, or if `review.md` contains the API key.
+  `claude-review-post` runs no Claude and clones nothing. A short `node` script reads
+  `review.md`, encodes it with `JSON.stringify` and posts it to the Bitbucket API, so the review
+  text never passes through the shell.
+- No pull request text in a command. The steps use only `$BITBUCKET_PR_ID`,
+  `$BITBUCKET_PR_DESTINATION_COMMIT`, `$BITBUCKET_WORKSPACE` and `$BITBUCKET_REPO_SLUG`, never
+  the PR title, description or branch name. The diff reaches Claude through `pr.diff`.
+- Write access is the boundary. Anyone who can push a branch runs their own copy of
+  `bitbucket-pipelines.yml` with every repository variable, and Atlassian notes that users with
+  write access can retrieve secured variables. They can also add `deployment: claude-review` to
+  a step and read the token. Deployment permissions, a Bitbucket Premium feature, can restrict
+  who deploys to `claude-review`; check how they treat automatic pull request pipelines before
+  you rely on them.
+- Forks. Atlassian's
+  [Pipeline start conditions](https://support.atlassian.com/bitbucket-cloud/docs/pipeline-start-conditions/)
+  page says "Pull requests from a forked repository don't trigger the pipeline." So a fork's pull
+  request does not run these steps in this repository, and gets none of its variables. A fork
+  with Pipelines turned on runs its own file in the fork, with the fork's variables. This was
+  read from Atlassian's documentation, not tested on a live workspace.
+- Bitbucket runs one deployment per environment at a time, so reviews of two pull requests that
+  finish together post one after the other. Each push adds a new comment; the previous one is
+  not edited.
+- Anthropic has no Bitbucket Pipelines guide. The Claude step follows its
+  [GitLab CI/CD guide](https://code.claude.com/docs/en/gitlab-ci-cd), and every flag is in the
+  [CLI reference](https://code.claude.com/docs/en/cli-reference).
+
+**Not supported.**
+
+- Bitbucket pull requests and a Bitbucket tracker adapter (#6). The PR loop and the work queue
+  run on GitHub only.
+- The scheduled runner (`playbook-runner.yml`).
+- `@claude` replies in PR comments, and the `playbook/policy` commit status.
+- The template has not been run on a real Bitbucket workspace yet.
 
 ## Status line
 
