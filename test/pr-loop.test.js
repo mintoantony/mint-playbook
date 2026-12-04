@@ -159,6 +159,16 @@ test('(a) the default branch is fetched before the policy is read; a failed fetc
     assert.deepStrictEqual([r.res, r.merges.length], ['parked', 0]);
     assert.match(s.feat().parked.reason, /git fetch origin main failed \(Could not resolve host\); the policy at the remote tip may be stale/);
   } finally { s.done(); }
+  // The configured remote is the one fetched and read.
+  const s4 = setup();
+  try {
+    main(['node', 'playbook', 'config', 'set', 'remote', 'upstream'], { cwd: s4.d, stdout: { write: () => {} }, stderr: { write: () => {} } });
+    execFileSync('git', ['update-ref', 'refs/remotes/upstream/main', 'refs/remotes/origin/main'], { cwd: s4.d, stdio: 'ignore' });
+    execFileSync('git', ['update-ref', '-d', 'refs/remotes/origin/main'], { cwd: s4.d, stdio: 'ignore' });
+    const seen = [];
+    const r = runStep(s4, stubGh(s4.sha), null, (root, b, remote) => { seen.push(`${remote}/${b}`); return null; });
+    assert.deepStrictEqual([seen, r.res], [['upstream/main'], 'merge'], r.logs.join('\n'));
+  } finally { s4.done(); }
   // The real fetch, with no origin remote, fails and parks too.
   const s2 = setup();
   try {
