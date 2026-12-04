@@ -1,0 +1,13 @@
+# The project's test suite on every merge request and on the default branch.
+# No secrets: the job has only CI_JOB_TOKEN, which is read-only by default.
+tests:
+  stage: test
+  image: node:22 # Edit: the image the project builds in
+  timeout: 30m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    # Edit: the setup and test commands (playbook.js config get setup / config get test).
+    - npm ci
+    - npm test

@@ -837,8 +837,8 @@ behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62), Line
   - Before each requirement or task is created, a search finds one made earlier (exact title, its
     kind's label and `Part of #<feature>`), so a lost answer never makes a duplicate.
 
-  Not supported yet: GitLab Epics (a Premium feature) for the feature, merge requests through
-  `glab`, and `.gitlab-ci.yml` templates for tests, evals and review (#6).
+  Not supported yet: GitLab Epics (a Premium feature) for the feature and merge requests through
+  `glab` (#6). The CI templates are in [GitLab CI](#gitlab-ci).
 - **Azure DevOps Boards** (`config set tracker azure`, `config set tracker.org
   https://dev.azure.com/<org>` and `config set tracker.project "<project name>"`). It uses the
   Azure DevOps REST API 7.1:
@@ -1239,6 +1239,60 @@ Shipped under `skills/*/templates/`. The bootstrap proposes them, and each one i
 - `policy-skills`: a policy `SKILL.md` skeleton.
 - `playbook`: `playbook-runner.yml`, the scheduled runner in GitHub Actions (see Scheduled runs
   in GitHub Actions).
+- GitLab CI: `gitlab/` folders in `claude-md`, `evals` and `pr-review` (see GitLab CI).
+
+### GitLab CI
+
+When the repository's remote is on GitLab, or the tracker is `gitlab`, the bootstrap asks whether
+CI runs on GitLab and then offers GitLab CI files instead of the GitHub workflows. Each job is
+its own file under `.gitlab/ci/`, and a root `.gitlab-ci.yml` pulls in the ones you chose with
+`include: local:`. If the project already has a `.gitlab-ci.yml`, the bootstrap adds the `stages`
+and `include` lines to it. Both paths are control paths, so the change is at least `L2`.
+
+| File | Template | What it does |
+|---|---|---|
+| `.gitlab-ci.yml` | `claude-md/templates/gitlab/.gitlab-ci.yml` | stages `test` and `review`, MR pipelines without duplicate branch pipelines, the includes |
+| `.gitlab/ci/tests.yml` | `claude-md/templates/gitlab/tests.yml` | the project's setup and test commands on MRs and the default branch |
+| `.gitlab/ci/policy-check.yml` | `pr-review/templates/gitlab/policy-check.yml` | `scripts/policy/*.sh` and `.claude/skills/*/check.sh` on MRs |
+| `.gitlab/ci/claude-review.yml` | `pr-review/templates/gitlab/claude-review.yml` | a Claude review of the MR diff, posted as an MR comment |
+| `.gitlab/ci/evals.yml` | `evals/templates/gitlab/evals.yml` | `node evals/run-evals.js` on changes to `CLAUDE.md`, `.claude/` or `evals/`, and on a schedule |
+
+**Setup.** Copy the files (the bootstrap does it through `T0`), then add the CI/CD variables
+(Settings > CI/CD > Variables). For the nightly evals, add a pipeline schedule. To make the
+tests and the policy check required, turn on "Pipelines must succeed" for merge requests.
+
+| Variable | Used by | How to set it |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | `claude-review`, `evals` | Masked. Not protected: MR pipelines run on unprotected branches and do not get protected variables. |
+| `GITLAB_REVIEW_TOKEN` | `claude-review-post` | Masked. A project access token, Reporter role, `api` scope. Environment scope `claude-review`. |
+| `CLAUDE_REVIEW_MAX_USD` | `claude-review` | Optional. The cost cap of one review in US dollars (`--max-budget-usd`), default 2. |
+
+**Security.** The jobs follow the GitHub versions:
+
+- Least privilege. GitLab has no `permissions:` block. Tests, the policy check and evals have
+  only `CI_JOB_TOKEN`, which is read-only by default. The review is split in two jobs: Claude
+  runs with only the Read, Grep and Glob tools and writes `review.md`; a second job, with no
+  Claude and no checkout, posts it with `GITLAB_REVIEW_TOKEN`. The token's environment scope
+  keeps it out of the Claude job, and the Claude job fails if it can see the token. Anyone who
+  can push a branch can write a job that names the `claude-review` environment, so make it a
+  protected environment where your GitLab tier allows.
+- No merge request text in a command. No template uses the MR title, description, labels or
+  source branch name. The diff reaches Claude through a file (`mr.diff`, from
+  `$CI_MERGE_REQUEST_DIFF_BASE_SHA`) and the review leaves through a file.
+- Forks. The review and the evals run only for merge requests whose source project is this
+  project (`$CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID`), so a pipeline for a fork's
+  MR never gets `ANTHROPIC_API_KEY` or the write token.
+- Cost. The review has `--max-budget-usd`, `--max-turns 30` and a 30-minute job `timeout`, as
+  Anthropic's [GitLab CI/CD guide](https://code.claude.com/docs/en/gitlab-ci-cd) recommends.
+
+**Not supported.**
+
+- The scheduled runner (`playbook-runner.yml`). Its runner and publish split relies on
+  GitHub Actions jobs, permissions and artifacts, and has to be redesigned for GitLab.
+- `@claude` replies in MR comments (the GitHub `respond` job). GitLab starts no pipeline for a
+  comment; it needs a webhook listener, as the GitLab CI/CD guide describes.
+- The `playbook/policy` commit status. The PR loop posts it, and the PR loop runs on GitHub only.
+- The templates have not been run on a real GitLab instance yet.
 
 ## Status line
 
