@@ -30,6 +30,28 @@ function approvedChanges(root) {
   }
 }
 
+// Optional (config tracker.changeStatuses, comma-separated): the change ticket must be a JIRA
+// issue in one of those statuses. It fails closed: another tracker or no answer from JIRA denies.
+// ctx is the tracker seam ({ tracker }) for tests.
+function ticketCheck(root, ctx = {}) {
+  const cfg = readJson(path.join(paths.stateDir(root), 'config.json'), {}) || {};
+  const raw = cfg['tracker.changeStatuses'];
+  const want = String(raw || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (!want.length) return undefined;
+  return (ticket) => {
+    let status;
+    try {
+      const a = lib('tracker/index.js').adapter(root, ctx);
+      if (typeof a.issueStatus !== 'function') return `tracker.changeStatuses is set, but the tracker is ${a.name}; the change ticket check needs tracker jira.`;
+      status = a.issueStatus(ticket);
+    } catch (e) {
+      return `Production needs change ticket ${ticket} confirmed in JIRA, and JIRA did not answer: ${e && e.message}`;
+    }
+    if (want.includes(status.toLowerCase())) return null;
+    return `Change ticket ${ticket} is "${status}" in JIRA; production needs one of: ${want.join(', ')}.`;
+  };
+}
+
 function handler(input) {
   const cwd = (input && input.cwd) || process.cwd();
   const loc = paths.locate(cwd);
@@ -43,6 +65,7 @@ function handler(input) {
     state: st,
     slug: st.activeFeature,
     approvedChanges: approvedChanges(root),
+    checkTicket: ticketCheck(root),
   });
   return hookio[r.decision](EVENT, r.reason);
 }
@@ -50,5 +73,5 @@ function handler(input) {
 // A gate fails closed: deny on internal error.
 handler.onError = (err) => hookio.deny(EVENT, `Release gate error: ${err && err.message}`);
 
-module.exports = { handler };
+module.exports = { handler, ticketCheck };
 if (require.main === module) hookio.run(handler);

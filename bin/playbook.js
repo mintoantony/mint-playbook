@@ -21,8 +21,8 @@ const { pr } = require('../lib/cli/pr');
 const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, release, worktrees, pr };
 const USAGE = [
   'usage: playbook <command> [args]',
-  '  init <slug> --title <t> [--bug]   status [--json]         next [--json]',
-  '  feature new <slug> --title <t> [--bug]   feature use <slug> | --none',
+  '  init <slug> --title <t> [--bug] [--key <issue>]   status [--json]         next [--json]',
+  '  feature new <slug> --title <t> [--bug] [--key <issue>]   feature use <slug> | --none',
   '  request|approve|reopen <gate>  reject <gate> <reason...>',
   '  approve-by-policy <gate>   record-verdict <gate> --file <report> [--sha <c>] [--reviewer <n>]   (runner only)',
   '  tasks validate | coverage [--json]   waves [--next] [--limit n] [--json]   progress   proof [--red]',
@@ -36,8 +36,8 @@ const USAGE = [
   '  metrics [--since <date>] [--json] | metrics baseline [--since <date>]',
   '  run [--once|--loop] [--max-cost <usd>] [--settings <file>]   resume <answer...>   queue [list]',
   '  queue add --title <t> --kind <kind> [--tier L0-L3] [--human] [--body-file <f>]   deps [--queue]',
-  '  tracker sync [--dry-run] | tracker pending',
-  '  pr body | pr checks [--wait <min>] [--add] [--json] | pr comments [--add] [--json]',
+  '  tracker sync [--dry-run] | tracker pending | tracker pr <url>',
+  '  pr body | pr title | pr checks [--wait <min>] [--add] [--json] | pr comments [--add] [--json]',
   '  (all but init/feature accept --feature <slug>)',
 ].join('\n') + '\n';
 
