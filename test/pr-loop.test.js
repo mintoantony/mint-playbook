@@ -16,15 +16,19 @@ const POLICY = '- tier: L0\n  autoMerge: true\n  fixTasks: true\n- tier: L1\n  a
 const APPROVE = /review.*--approve|event=APPROVE/i;
 
 // A repository with feature x released by the runner: branch playbook/x changes `files`.
-function setup({ files = ['src/a.js'], policy = POLICY, keepLedger = false, baseline = { failing: [], count: 0, exit: 0 }, proposed = null, strategy = null } = {}) {
+// The policy is committed on main and main is the remote default branch (origin/main), as
+// approve-by-policy reads it; localPolicy is written to the working tree only.
+function setup({ files = ['src/a.js'], policy = POLICY, localPolicy = null, keepLedger = false, baseline = { failing: [], count: 0, exit: 0 }, proposed = null, strategy = null } = {}) {
   const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-prloop-')));
   const g = (...a) => execFileSync('git', a, { cwd: d, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   g('init', '-q', '-b', 'main');
   g('config', 'user.email', 't@t');
   g('config', 'user.name', 't');
   fs.writeFileSync(path.join(d, 'README.md'), 'x\n');
+  if (policy) fs.writeFileSync(path.join(d, 'playbook-policy.yaml'), policy);
   g('add', '.');
   g('commit', '-q', '-m', 'init');
+  g('update-ref', 'refs/remotes/origin/main', 'HEAD'); // as if fetched from the shared remote
   const cli = (...argv) => main(['node', 'playbook', ...argv], { cwd: d, stdout: { write: () => {} }, stderr: { write: () => {} } });
   cli('init', 'x', '--title', 'X');
   cli('config', 'set', 'test', 'node -e "1"');
@@ -38,7 +42,7 @@ function setup({ files = ['src/a.js'], policy = POLICY, keepLedger = false, base
   g('commit', '-q', '-m', 'work');
   const sha = g('rev-parse', 'HEAD');
   g('checkout', '-q', 'main');
-  if (policy) fs.writeFileSync(path.join(d, 'playbook-policy.yaml'), policy);
+  if (localPolicy) fs.writeFileSync(path.join(d, 'playbook-policy.yaml'), localPolicy);
   state.update(d, (st) => {
     const f = st.features.x;
     for (const gate of state.gatesOf(f)) Object.assign(f.gates[gate], { status: 'approved', hash: 'h' });
@@ -56,13 +60,13 @@ const PR_URL = 'https://github.com/o/r/pull/9';
 // A stub gh for one PR. o overrides: view, checks, threads, diff, merge, status.
 function stubGh(sha, o = {}) {
   const calls = [];
-  const pr = { number: 9, url: PR_URL, state: 'OPEN', isDraft: false, headRefOid: sha, reviewDecision: '', ...(o.view || {}) };
+  const pr = { number: 9, url: PR_URL, state: 'OPEN', isDraft: false, headRefOid: sha, baseRefName: 'main', isCrossRepository: false, reviewDecision: '', ...(o.view || {}) };
   const exec = (args) => {
     calls.push(args);
     const a = args.join(' ');
     if (a.startsWith('pr view') && args.includes('url')) return { code: 0, out: JSON.stringify({ url: PR_URL }), err: '' };
     if (a.startsWith('pr view')) return { code: 0, out: JSON.stringify(pr), err: '' };
-    if (a.startsWith('pr checks')) return { code: 0, out: JSON.stringify(o.checks || [{ name: 'test', bucket: 'pass' }]), err: '' };
+    if (a.startsWith('pr checks')) return { code: 0, out: JSON.stringify('checks' in o ? o.checks : [{ name: 'test', bucket: 'pass' }]), err: '' };
     if (a.startsWith('api graphql')) return { code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: o.threads || [] } } } } }), err: '' };
     if (a.startsWith('pr diff')) return { code: 0, out: (o.diff || ['src/a.js']).join('\n') + '\n', err: '' };
     if (a.startsWith('api -X POST')) return { code: o.status === false ? 1 : 0, out: '{}', err: o.status === false ? 'HTTP 403' : '' };
@@ -72,9 +76,10 @@ function stubGh(sha, o = {}) {
   return { calls, exec };
 }
 
-function runStep(s, gh) {
+// fetch: the test repositories have no remote, so origin/main is set by hand and the fetch is stubbed.
+function runStep(s, gh, now, fetch = () => null) {
   const logs = [];
-  const res = prLoop.step(s.d, 'x', { gh, log: (l) => logs.push(l), park: (reason) => park(s.d, 'x', { action: 'pr-loop', gate: null }, reason), ctx: {} });
+  const res = prLoop.step(s.d, 'x', { gh, fetch, log: (l) => logs.push(l), park: (reason) => park(s.d, 'x', { action: 'pr-loop', gate: null }, reason), ctx: {}, ...(now ? { now } : {}) });
   for (const c of gh.calls) assert.doesNotMatch(c.join(' '), APPROVE, 'the runner never approves a PR');
   return { res, logs, merges: gh.calls.filter((c) => c[0] === 'pr' && c[1] === 'merge'), statuses: gh.calls.filter((c) => c[0] === 'api' && c[1] === '-X') };
 }
@@ -114,10 +119,87 @@ test('without a mergeStrategy the PR is merged with --merge', () => {
 });
 
 test('(a) a policy without autoMerge at the tier blocks the merge; so does no policy file', () => {
-  const r = blocked({ policy: '- tier: L0\n  policy: [spec]\n' }, {}, /\(a\) the policy does not allow auto-merge at L0/);
+  const r = blocked({ policy: '- tier: L0\n  policy: [spec]\n' }, {}, /\(a\) the policy where the feature started does not allow auto-merge at L0/);
   assert.ok(r.statuses[0].includes('state=failure'), 'the status check fails');
-  blocked({ policy: null }, {}, /\(a\)/);
-  blocked({ policy: '- tier: L0\n  autoMerge: maybe\n' }, {}, /\(a\) the policy file is invalid/);
+  blocked({ policy: null }, {}, /\(a\) no shared policy: no playbook-policy\.yaml on refs\/remotes\/origin\/main/);
+  blocked({ policy: '- tier: L0\n  autoMerge: maybe\n' }, {}, /\(a\) no shared policy: .*is invalid/);
+});
+
+test('(a) a policy only in the working tree or a local commit never merges or adds fix tasks', () => {
+  blocked({ policy: null, localPolicy: POLICY }, {}, /\(a\) no shared policy/);
+  blocked({ policy: null, localPolicy: POLICY }, { checks: [{ name: 'test', bucket: 'fail' }] }, /does not let the runner accept fix tasks/);
+  // Committed on main but not on the remote, after the feature started: it grants nothing either.
+  const s = setup({ policy: '- tier: L0\n  policy: [spec]\n' });
+  try {
+    fs.writeFileSync(path.join(s.d, 'playbook-policy.yaml'), POLICY);
+    execFileSync('git', ['commit', '-q', '-am', 'local policy'], { cwd: s.d, stdio: 'ignore' });
+    const r = runStep(s, stubGh(s.sha));
+    assert.strictEqual(r.merges.length, 0);
+    assert.match(s.feat().parked.reason, /\(a\) the policy where the feature started does not allow/);
+  } finally { s.done(); }
+  // Loosened on the remote after the feature started: the start policy still has to allow it.
+  const s2 = setup({ policy: '- tier: L0\n  policy: [spec]\n' });
+  try {
+    fs.writeFileSync(path.join(s2.d, 'playbook-policy.yaml'), POLICY);
+    execFileSync('git', ['commit', '-q', '-am', 'remote policy'], { cwd: s2.d, stdio: 'ignore' });
+    execFileSync('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], { cwd: s2.d, stdio: 'ignore' });
+    const r = runStep(s2, stubGh(s2.sha));
+    assert.strictEqual(r.merges.length, 0);
+    assert.match(s2.feat().parked.reason, /where the feature started does not allow/);
+    assert.doesNotMatch(s2.feat().parked.reason, /at the tip of the remote default branch does not allow/);
+  } finally { s2.done(); }
+});
+
+test('(a) the default branch is fetched before the policy is read; a failed fetch parks', () => {
+  const s = setup();
+  try {
+    const seen = [];
+    const r = runStep(s, stubGh(s.sha), null, (root, b) => { seen.push(b); return 'Could not resolve host'; });
+    assert.deepStrictEqual(seen, ['main']);
+    assert.deepStrictEqual([r.res, r.merges.length], ['parked', 0]);
+    assert.match(s.feat().parked.reason, /git fetch origin main failed \(Could not resolve host\); the policy at the remote tip may be stale/);
+  } finally { s.done(); }
+  // The real fetch, with no origin remote, fails and parks too.
+  const s2 = setup();
+  try {
+    const res = prLoop.step(s2.d, 'x', { gh: stubGh(s2.sha), log: () => {}, park: (reason) => park(s2.d, 'x', { action: 'pr-loop', gate: null }, reason), ctx: {} });
+    assert.strictEqual(res, 'parked');
+    assert.match(s2.feat().parked.reason, /git fetch origin main failed/);
+  } finally { s2.done(); }
+  // A real remote: the fetch moves origin/main to the remote's tip, whose tightened policy counts.
+  const s3 = setup();
+  const remote = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-prloop-remote-')));
+  const work = `${remote}-wt`;
+  try {
+    const g = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    g(remote, 'clone', '-q', '--bare', s3.d, '.');
+    g(s3.d, 'remote', 'add', 'origin', remote);
+    g(remote, 'worktree', 'add', '-q', work, 'main');
+    fs.writeFileSync(path.join(work, 'playbook-policy.yaml'), '- tier: L0\n  policy: [spec]\n');
+    g(work, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-am', 'tighten');
+    const logs = [];
+    const gh = stubGh(s3.sha);
+    const res = prLoop.step(s3.d, 'x', { gh, log: (l) => logs.push(l), park: (reason) => park(s3.d, 'x', { action: 'pr-loop', gate: null }, reason), ctx: {} });
+    assert.strictEqual(res, 'parked', logs.join('\n'));
+    assert.strictEqual(gh.calls.filter((c) => c[1] === 'merge').length, 0);
+    assert.match(s3.feat().parked.reason, /\(a\) the policy at the tip of the remote default branch does not allow auto-merge/);
+  } finally { s3.done(); fs.rmSync(remote, { recursive: true, force: true }); fs.rmSync(work, { recursive: true, force: true }); }
+});
+
+test('the PR must target the remote default branch from this repository', () => {
+  blocked({}, { view: { baseRefName: 'develop' } }, /has base develop; the runner handles only PRs from this repository into the remote default branch \(main\)/);
+  blocked({}, { view: { isCrossRepository: true } }, /from another repository/);
+});
+
+test('a merged PR counts only with the default base, from this repository, at the feature tip', () => {
+  blocked({}, { view: { state: 'MERGED', headRefOid: 'a'.repeat(40) } }, /is merged, but it is not this feature's work/);
+  blocked({}, { view: { state: 'MERGED', baseRefName: 'develop' } }, /not this feature's work \(base develop/);
+  blocked({}, { view: { state: 'MERGED', isCrossRepository: true } }, /not this feature's work/);
+  const s = setup();
+  try {
+    assert.strictEqual(runStep(s, stubGh(s.sha, { view: { state: 'MERGED' } })).res, 'merged');
+    assert.strictEqual(s.feat().pr.state, 'merged');
+  } finally { s.done(); }
 });
 
 test('(b) an L2 PR is never merged, even when the policy says autoMerge at L2', () => {
@@ -142,7 +224,29 @@ test('(e) an empty suite baseline blocks the merge', () => {
 });
 
 test('(f) CI that is not green blocks the merge: no checks, a failure, or still running', () => {
-  blocked({}, { checks: [] }, /\(f\) CI is not green \(no checks reported\)/);
+  // No checks reported: CI may not have started on a new head, so it waits 10 minutes, then parks.
+  const s0 = setup();
+  try {
+    let t = Date.parse('2026-12-04T10:00:00Z');
+    const gh = () => stubGh(s0.sha, { checks: [] });
+    assert.strictEqual(runStep(s0, gh(), () => t).res, 'wait');
+    t += 9 * 60000;
+    assert.strictEqual(runStep(s0, gh(), () => t).res, 'wait');
+    t += 2 * 60000;
+    const r = runStep(s0, gh(), () => t);
+    assert.deepStrictEqual([r.res, r.merges.length], ['parked', 0]);
+    assert.match(s0.feat().parked.reason, /\(f\) CI is not green \(no checks reported\)/);
+  } finally { s0.done(); }
+  // A check gh cannot place, or a result that is not a list, is never green: wait, no merge.
+  for (const checks of [[{ name: 'test' }], [{ name: 'test', bucket: 'weird' }], null, { a: 1 }]) {
+    const s = setup();
+    try {
+      const r = runStep(s, stubGh(s.sha, { checks }));
+      assert.deepStrictEqual([r.res, r.merges.length], ['wait', 0], JSON.stringify(checks));
+    } finally { s.done(); }
+  }
+  const s1 = setup();
+  try { assert.strictEqual(runStep(s1, stubGh(s1.sha, { checks: [{ name: 'a', bucket: 'pass' }, { name: 'b', bucket: 'skipping' }] })).res, 'merge'); } finally { s1.done(); }
   blocked({ policy: '- tier: L0\n  autoMerge: true\n' }, { checks: [{ name: 'test', bucket: 'fail', link: 'https://x/1' }] }, /needs fixes[\s\S]*CI check test failed/);
   const s = setup();
   try {
@@ -171,6 +275,14 @@ test('(g) an unresolved collaborator thread blocks the merge; an outsider\'s doe
   } finally { s2.done(); }
 });
 
+test('(g) more review threads or comments than one page fails closed: park, no merge', () => {
+  const more = { ...THREAD, isResolved: true, comments: { pageInfo: { hasNextPage: true }, nodes: [] } };
+  blocked({}, { threads: [more] }, /\(g\) The review threads of PR #9 could not all be read \(more than 100 review threads/);
+  const gpr = require('../lib/github-pr');
+  const gh = { exec: (a) => (a[1] === 'view' ? { code: 0, out: JSON.stringify({ url: PR_URL }), err: '' } : { code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: true }, nodes: [] } } } } }), err: '' }) };
+  assert.strictEqual(gpr.reviewThreads(gh, 'b').state, 'error');
+});
+
 test('(h) a PR head that is not the checked local branch blocks the merge; a failed merge parks', () => {
   blocked({}, { view: { headRefOid: 'f'.repeat(40) } }, /\(h\) PR #9 head f+ is not the local branch/);
   // gh refuses the merge when the head moved after the check (--match-head-commit): it parks.
@@ -181,6 +293,8 @@ test('(h) a PR head that is not the checked local branch blocks the merge; a fai
     assert.ok(r.merges[0].includes('--match-head-commit'));
     assert.match(s.feat().parked.reason, /gh pr merge failed for PR #9: head commit changed/);
     assert.notStrictEqual((s.feat().pr || {}).state, 'merged');
+    // The success status posted before the merge is replaced by a failure on that sha.
+    assert.deepStrictEqual(r.statuses.map((c) => c.find((x) => x.startsWith('state='))), ['state=success', 'state=failure']);
   } finally { s.done(); }
 });
 

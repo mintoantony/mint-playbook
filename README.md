@@ -754,20 +754,33 @@ After the release, `run` keeps each feature it worked on until its pull request 
 feature is parked (L3-11). Each run reads every such PR once, in the runner process; no agent
 stage takes part. A step:
 
-1. Reads the PR (`gh pr view`). Merged: the feature is done; this also clears a park, so a PR a
-   person merged ends the loop. Closed without a merge, or no PR: the feature parks.
+1. Reads the PR (`gh pr view`). The PR must come from this repository (not a fork) and target the
+   remote default branch, the branch the policy is read from; otherwise the feature parks. Merged:
+   the feature is done, but only when the merged head is the feature branch's tip, so an old PR
+   from a reused branch name does not count. This also clears a park, so a PR a person merged
+   ends the loop. Closed without a merge, or no PR: the feature parks.
 2. Parks when the PR head is not the local feature branch. The runner neither pushes nor pulls,
    so fix commits built after the release are pushed by a person (`git push`), who then resumes.
-3. Reads CI (`pr checks`, no wait). Still running: it moves on and checks again next run.
-4. Reads review threads (`pr comments`). Only OWNER and COLLABORATOR comments count.
+3. Reads CI (`pr checks`, no wait). Still running: it moves on and checks again next run. No
+   checks reported: it waits 10 minutes from when it first saw that head, then counts it as not
+   green. A check with an unknown result is never green.
+4. Reads review threads (`pr comments`). Only OWNER and COLLABORATOR comments count. More than
+   100 threads, or 50 comments in a thread, cannot all be read, so the feature parks.
 5. Recomputes the risk tier from the local diff and the PR's own file list (`gh pr diff`).
 6. Failing checks and collaborators' threads become fix tasks when the policy sets `fixTasks` at
    the tier (L0 or L1 only), with no control path in the diff: the feature goes back to build.
    Otherwise the feature parks with the proposals, and a person adds them with `--add`.
+   **These fix tasks change code after the review and release gates were approved, and no gate
+   runs again.** Only a rise in the risk tier (or a control path) stops them. Leave `fixTasks`
+   off where every change must pass review.
 7. Merges only when **all** of these hold, and parks with every failed reason otherwise:
-   - (a) the policy sets `autoMerge` at the tier recomputed in step 5;
+   - (a) the policy sets `autoMerge` at the tier recomputed in step 5, both where the feature
+     started and at the tip of the remote default branch, read as `approve-by-policy` reads it.
+     A policy only in the working tree or in a local commit grants nothing;
    - (b) the tier is `L0` or `L1` (`L2` and above never auto-merge);
-   - (c) the diff touches no control path;
+   - (c) the diff touches no control path. `package.json` scripts, a `Makefile` and `.npmrc`
+     are not control paths, though they decide what CI runs: add path rules for them if an
+     agent must not change them unreviewed;
    - (d) `evidence verify` passes;
    - (e) the suite baseline is recorded;
    - (f) CI is green: checks reported, all passing, none pending;
@@ -779,7 +792,7 @@ stage takes part. A step:
    The runner first posts a `playbook/policy` commit status on the PR head (`success` only when
    all hold, `failure` otherwise), then runs `gh pr merge <n> --<mergeStrategy>
    --match-head-commit <sha>`, so nothing pushed after the check is merged. It never uses
-   `--admin` or `--auto`.
+   `--admin` or `--auto`. If the merge fails, it posts `failure` on that head with the reason.
 
 **Branch protection is yours to set.** The runner does not configure it. On the base branch:
 
