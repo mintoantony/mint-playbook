@@ -875,7 +875,7 @@ test('a remote host gh has no login for (an ssh alias) parks with the reason ins
     };
     const r = runStep(s, gh);
     assert.deepStrictEqual([r.res, r.statuses.length], ['parked', 0]);
-    assert.deepStrictEqual(gh.calls[1], ['auth', 'status', '--hostname', 'work-github']);
+    assert.deepStrictEqual(gh.calls[1], ['auth', 'status', '--hostname=work-github']);
     assert.match(s.feat().parked.reason, /gh has no login for host work-github, read from the remote URL \(error connecting to work-github\)\. If work-github is an ssh alias/);
   } finally { s.done(); }
   // Logged in to the host: a failed read is transient, so the loop waits; github.com is never asked.
@@ -888,9 +888,18 @@ test('a remote host gh has no login for (an ssh alias) parks with the reason ins
       assert.strictEqual(calls.some((c) => c[0] === 'auth'), repo !== 'github.com/o/r', repo);
     }
   } finally { s2.done(); }
+  // A host that is not a plain host name parks without asking gh.
+  const s3 = setup();
+  try {
+    const calls = [];
+    const gh = { repo: 'work_github/o/r', calls, exec: (args) => { calls.push(args); return { code: 1, out: '', err: 'error connecting to work_github' }; } };
+    assert.strictEqual(runStep(s3, gh).res, 'parked');
+    assert.strictEqual(calls.length, 1, 'no gh auth status');
+    assert.match(s3.feat().parked.reason, /names host "work_github", which is not a host name gh can use/);
+  } finally { s3.done(); }
 });
 
-test('review threads on GitHub Enterprise are read from the PR\'s own host; ghEnv pins GH_HOST off github.com', () => {
+test('review threads on GitHub Enterprise are read from the PR\'s own host; ghEnv pins GH_HOST', () => {
   const gpr = require('../lib/github-pr');
   const calls = [];
   const gh = { exec: (args) => {
@@ -901,8 +910,12 @@ test('review threads on GitHub Enterprise are read from the PR\'s own host; ghEn
   assert.strictEqual(gpr.reviewThreads(gh, 'playbook/x').state, 'ok');
   const g = calls[1];
   assert.deepStrictEqual([g.slice(0, 4), g.slice(6)], [['api', 'graphql', '--hostname', 'ghe.example.com'], ['-f', 'owner=team', '-f', 'name=r', '-F', 'number=12']]);
-  assert.strictEqual(gpr.ghEnv('ghe.example.com/team/r').GH_HOST, 'ghe.example.com');
-  assert.strictEqual(gpr.ghEnv('github.com/o/r').GH_HOST, process.env.GH_HOST);
+  const saved = process.env.GH_HOST;
+  process.env.GH_HOST = 'stray.example.com';
+  try {
+    assert.strictEqual(gpr.ghEnv('ghe.example.com/team/r').GH_HOST, 'ghe.example.com');
+    assert.strictEqual(gpr.ghEnv('github.com/o/r').GH_HOST, undefined, 'an inherited GH_HOST is dropped for github.com');
+  } finally { if (saved === undefined) delete process.env.GH_HOST; else process.env.GH_HOST = saved; }
   assert.strictEqual(gpr.ghEnv(null), undefined);
 });
 

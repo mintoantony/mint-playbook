@@ -966,7 +966,10 @@ stage takes part. A step:
    host gh has no login for, such as an ssh alias (`git@work-github:o/r`): put the real host in
    the remote URL, or run `gh auth login --hostname <host>` for GitHub Enterprise. `pr checks`,
    `pr comments`, `metrics` and the `github` tracker (without `tracker.repo`) are pinned the same
-   way; when the remote's URL cannot be read they warn and use gh's default repository. The PR must come from this repository (not a fork) and target the
+   way; when the remote's URL cannot be read they warn and use gh's default repository. With
+   `tracker.repo` unset, the `github` tracker now uses the remote's repository, so in a fork whose
+   `origin` is the fork the queue and issues live on the fork; set `tracker.repo` to use another
+   repository. The PR must come from this repository (not a fork) and target the
    remote default branch, the branch the policy is read from; otherwise the feature parks. Merged:
    the feature is done, but only when the merged head is the feature branch's tip, so an old PR
    from a reused branch name does not count. This also clears a park, so a PR a person merged
