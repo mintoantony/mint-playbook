@@ -745,7 +745,7 @@ test('repoOf reads https, ssh and scp remote URLs; anything else is null', () =>
   }
 });
 
-test('remoteRepo reads the configured remote; gh is pinned to it through GH_REPO', () => {
+test('remoteRepo reads the configured remote', () => {
   const s = setup();
   try {
     assert.strictEqual(prLoop.remoteRepo(s.d), null, 'no origin remote');
@@ -754,7 +754,6 @@ test('remoteRepo reads the configured remote; gh is pinned to it through GH_REPO
     assert.strictEqual(prLoop.remoteRepo(s.d), 'github.com/o/r');
     main(['node', 'playbook', 'config', 'set', 'remote', 'upstream'], { cwd: s.d, stdout: { write: () => {} }, stderr: { write: () => {} } });
     assert.strictEqual(prLoop.remoteRepo(s.d), 'github.com/up/r');
-    assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'github-pr.js'), 'utf8'), /GH_REPO: repo/);
   } finally { s.done(); }
 });
 
@@ -844,4 +843,129 @@ test('resume --done ends a feature parked in the PR loop, records who and why, a
   assert.match(require('../lib/relay').refusal(['resume', '--done', 'x']), /not a headless agent/);
   const guards = require('../lib/guards');
   assert.strictEqual(guards.decideApprovalCommand('node bin/playbook.js resume --feature x --done merged'), guards.DENY_REASON);
+});
+
+// ---- #69: PR loop follow-ups 2 ----
+
+test('resume after a pending-limit park starts the limit again; the next run waits instead of parking at once', () => {
+  const pending = { checks: [{ name: 'test', bucket: 'pending' }] };
+  const s = setup();
+  try {
+    let t = Date.parse('2026-12-04T10:00:00Z');
+    runStep(s, stubGh(s.sha, pending), () => t);
+    t += 25 * 3600000;
+    assert.strictEqual(runStep(s, stubGh(s.sha, pending), () => t).res, 'parked');
+    assert.match(s.feat().parked.reason, /then resume, which starts the limit again/);
+    assert.strictEqual(main(['node', 'playbook', 'resume', '--feature', 'x', 're-ran', 'CI'], { cwd: s.d, stdout: { write: () => {} }, stderr: { write: () => {} } }), 0);
+    assert.deepStrictEqual([s.feat().parked, s.feat().prSeen], [null, undefined], 'resume clears the park and the first-seen time');
+    assert.strictEqual(runStep(s, stubGh(s.sha, pending), () => t).res, 'wait', 'same head, still pending: a new window');
+    assert.strictEqual(s.feat().prSeen.at, new Date(t).toISOString());
+  } finally { s.done(); }
+});
+
+test('a remote host gh has no login for (an ssh alias) parks with the reason instead of waiting', () => {
+  const s = setup();
+  try {
+    const gh = stubGh(s.sha, { repo: 'work-github/o/r' });
+    const exec = gh.exec;
+    gh.exec = (args) => {
+      if (args[0] === 'pr' && args[1] === 'view') { gh.calls.push(args); return { code: 1, out: '', err: 'error connecting to work-github\ncheck your internet connection' }; }
+      if (args[0] === 'auth') { gh.calls.push(args); return { code: 1, out: '', err: 'You are not logged into any accounts on work-github' }; }
+      return exec(args);
+    };
+    const r = runStep(s, gh);
+    assert.deepStrictEqual([r.res, r.statuses.length], ['parked', 0]);
+    assert.deepStrictEqual(gh.calls[1], ['auth', 'status', '--hostname', 'work-github']);
+    assert.match(s.feat().parked.reason, /gh has no login for host work-github, read from the remote URL \(error connecting to work-github\)\. If work-github is an ssh alias/);
+  } finally { s.done(); }
+  // Logged in to the host: a failed read is transient, so the loop waits; github.com is never asked.
+  const s2 = setup();
+  try {
+    for (const [repo, auth] of [['ghe.example.com/o/r', { code: 0, out: '', err: 'Logged in to ghe.example.com' }], ['github.com/o/r', null]]) {
+      const calls = [];
+      const gh = { repo, calls, exec: (args) => { calls.push(args); return args[0] === 'auth' ? auth : { code: 4, out: '', err: 'To get started with GitHub CLI, please run:  gh auth login' }; } };
+      assert.strictEqual(runStep(s2, gh).res, 'wait', repo);
+      assert.strictEqual(calls.some((c) => c[0] === 'auth'), repo !== 'github.com/o/r', repo);
+    }
+  } finally { s2.done(); }
+});
+
+test('review threads on GitHub Enterprise are read from the PR\'s own host; ghEnv pins GH_HOST off github.com', () => {
+  const gpr = require('../lib/github-pr');
+  const calls = [];
+  const gh = { exec: (args) => {
+    calls.push(args);
+    if (args[0] === 'pr') return { code: 0, out: JSON.stringify({ url: 'https://ghe.example.com/team/r/pull/12' }), err: '' };
+    return { code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } }), err: '' };
+  } };
+  assert.strictEqual(gpr.reviewThreads(gh, 'playbook/x').state, 'ok');
+  const g = calls[1];
+  assert.deepStrictEqual([g.slice(0, 4), g.slice(6)], [['api', 'graphql', '--hostname', 'ghe.example.com'], ['-f', 'owner=team', '-f', 'name=r', '-F', 'number=12']]);
+  assert.strictEqual(gpr.ghEnv('ghe.example.com/team/r').GH_HOST, 'ghe.example.com');
+  assert.strictEqual(gpr.ghEnv('github.com/o/r').GH_HOST, process.env.GH_HOST);
+  assert.strictEqual(gpr.ghEnv(null), undefined);
+});
+
+// A fake gh first on PATH: a copy of node named gh, which a preloaded recorder (NODE_OPTIONS)
+// turns into a gh that logs its arguments and GH_REPO, and answers from a prefix list.
+function fakeGh(answers) {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-fakegh-')));
+  fs.copyFileSync(process.execPath, path.join(dir, process.platform === 'win32' ? 'gh.exe' : 'gh'));
+  fs.writeFileSync(path.join(dir, 'answers.json'), JSON.stringify(answers));
+  const rec = path.join(dir, 'rec.js');
+  fs.writeFileSync(rec, [
+    "const fs = require('fs'); const path = require('path');",
+    "if (/^gh(\\.exe)?$/i.test(path.basename(process.execPath))) {",
+    "  const dir = path.dirname(process.execPath);",
+    "  const args = [path.basename(process.argv[1]), ...process.argv.slice(2)];",
+    "  fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ args, GH_REPO: process.env.GH_REPO || null }) + '\\n');",
+    "  const a = args.join(' ');",
+    "  const hit = JSON.parse(fs.readFileSync(path.join(dir, 'answers.json'), 'utf8')).find(([p]) => a.startsWith(p));",
+    "  if (hit) fs.writeSync(1, hit[1]);",
+    '  process.exit(hit ? 0 : 1);',
+    '}',
+  ].join('\n'));
+  const saved = { PATH: process.env.PATH, Path: process.env.Path, NODE_OPTIONS: process.env.NODE_OPTIONS, GH_REPO: process.env.GH_REPO, GH_HOST: process.env.GH_HOST };
+  delete process.env.GH_REPO;
+  delete process.env.GH_HOST;
+  const p = `${dir}${path.delimiter}${saved.PATH || saved.Path}`;
+  process.env.PATH = p;
+  if (saved.Path !== undefined) process.env.Path = p;
+  process.env.NODE_OPTIONS = `--require "${rec.replace(/\\/g, '/')}"`;
+  const restore = () => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
+  const calls = () => { try { return fs.readFileSync(path.join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+  return { calls, done: () => { restore(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test('a real gh process gets GH_REPO = the remote\'s repository from publish, the PR loop and pr checks', () => {
+  const s = setup();
+  const o = withRemote(s);
+  const g = (...a) => execFileSync('git', a, { cwd: s.d, stdio: 'ignore' });
+  // Fetch URL on GitHub (what GH_REPO is read from); pushes go to the local bare repository, and
+  // ssh is refused so the policy fetch fails at once with no network (the PR loop then parks).
+  g('remote', 'set-url', 'origin', 'git@github.com:O/R.git');
+  g('remote', 'set-url', '--push', 'origin', `${s.d}-origin.git`);
+  g('config', 'protocol.ssh.allow', 'never');
+  const stub = stubGh(s.sha);
+  const fake = fakeGh(['pr view playbook/x --json url', 'pr view', 'pr checks', 'api graphql', 'pr diff', 'api -X POST', 'pr comment', 'pr merge'].map((p) => [p, stub.exec(p.split(' ')).out]).concat([['pr list', '[]'], ['issue list', '[]']]));
+  try {
+    fs.writeFileSync(path.join(s.d, '.playbook', 'publish.json'), JSON.stringify({ at: 'now', queue: [], pr: [{ slug: 'x', sha: s.sha, merge: { number: 9, strategy: 'merge', tier: 'L0' } }] }));
+    let out = '';
+    main(['node', 'playbook', 'publish'], { cwd: s.d, stdout: { write: (x) => { out += x; } }, stderr: { write: (x) => { out += x; } } });
+    main(['node', 'playbook', 'pr', 'checks', '--feature', 'x'], { cwd: s.d, stdout: { write: (x) => { out += x; } }, stderr: { write: (x) => { out += x; } } });
+    const calls = fake.calls();
+    const seen = new Set(calls.map((c) => c.args.slice(0, 2).join(' ')));
+    for (const want of ['pr view', 'pr checks', 'api graphql', 'api -X']) assert.ok(seen.has(want), `${want} ran through the fake gh\n${out}`);
+    assert.deepStrictEqual([...new Set(calls.map((c) => c.GH_REPO))], ['github.com/o/r'], out);
+    // metrics and the github tracker (without tracker.repo) are pinned the same way.
+    assert.deepStrictEqual(require('../lib/metrics').mergedPrs(s.d), []);
+    assert.strictEqual(require('../lib/tracker/github').github({},{ root: s.d }).find({ title: 'T' }).key, null);
+    assert.deepStrictEqual(fake.calls().slice(-2).map((c) => [c.args.slice(0, 2).join(' '), c.GH_REPO]), [['pr list', 'github.com/o/r'], ['issue list', 'github.com/o/r']]);
+    // A person-run path without a readable remote warns and falls back to gh's default repository.
+    g('remote', 'remove', 'origin');
+    let err = '';
+    assert.strictEqual(main(['node', 'playbook', 'pr', 'checks', '--feature', 'x'], { cwd: s.d, stdout: { write: () => {} }, stderr: { write: (x) => { err += x; } } }), 0);
+    assert.match(err, /warning: the GitHub repository of remote origin could not be read from its URL .*; gh uses its own default repository/);
+    assert.deepStrictEqual(fake.calls().pop(), { args: ['pr', 'checks', 'playbook/x', '--json', 'name,bucket,link,workflow'], GH_REPO: null });
+  } finally { fake.done(); o.done(); s.done(); }
 });

@@ -924,9 +924,13 @@ stage takes part. A step:
 
 1. Reads the PR (`gh pr view`). Every gh call of the PR loop and of `publish` is pinned to the
    GitHub repository of the configured `remote` (`GH_REPO`, read from the remote's https, ssh or
-   scp URL), not to gh's own default repository, so the PR, its checks and the policy come from
-   one repository. A remote URL that is none of those forms parks the feature, and so does a PR
-   whose URL is in another repository. The PR must come from this repository (not a fork) and target the
+   scp URL, and `GH_HOST` for a host other than github.com), not to gh's own default repository,
+   so the PR, its checks and the policy come from one repository. A remote URL that is none of
+   those forms parks the feature, and so does a PR whose URL is in another repository. So does a
+   host gh has no login for, such as an ssh alias (`git@work-github:o/r`): put the real host in
+   the remote URL, or run `gh auth login --hostname <host>` for GitHub Enterprise. `pr checks`,
+   `pr comments`, `metrics` and the `github` tracker (without `tracker.repo`) are pinned the same
+   way; when the remote's URL cannot be read they warn and use gh's default repository. The PR must come from this repository (not a fork) and target the
    remote default branch, the branch the policy is read from; otherwise the feature parks. Merged:
    the feature is done, but only when the merged head is the feature branch's tip, so an old PR
    from a reused branch name does not count. This also clears a park, so a PR a person merged
@@ -940,10 +944,12 @@ stage takes part. A step:
    so fix commits built after the release are pushed by a person (`git push`), who then resumes.
 3. Reads CI (`pr checks`, no wait). Still running: it moves on and checks again next run, for up
    to `prPendingHours` (default 24) from when it first saw that head without a result; then the
-   feature parks with the reason and a `playbook/policy` failure. No checks reported: it waits 10
+   feature parks with the reason and a `playbook/policy` failure; `resume` starts the limit again
+   (it clears the first-seen time of any feature parked in the PR loop). No checks reported: it waits 10
    minutes from when it first saw that head, then counts it as not green. A check with an unknown
    result is never green.
-4. Reads review threads (`pr comments`). Only OWNER and COLLABORATOR comments count. More than
+4. Reads review threads (`pr comments`, GraphQL on the PR's own host, GitHub Enterprise too).
+   Only OWNER and COLLABORATOR comments count. More than
    100 threads, or 50 comments in a thread, cannot all be read, so the feature parks.
 5. Recomputes the risk tier from the local diff and the PR's own file list (`gh pr diff`).
 6. Failing checks and collaborators' threads become fix tasks when the policy sets `fixTasks` at
