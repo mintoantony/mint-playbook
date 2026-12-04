@@ -192,6 +192,15 @@ test('a policy committed locally before feature new does not count; no remote me
   });
 });
 
+test('config remote: policy approvals read the default branch of that remote, not origin', () => withIntent((r) => {
+  run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
+  assert.strictEqual(run(r.d, 'config', 'set', 'remote', 'upstream').code, 0);
+  assert.match(run(r.d, 'approve-by-policy', 'intent').err, /no remote default branch \(upstream\/HEAD, upstream\/main or upstream\/master\)/);
+  r.g('update-ref', 'refs/remotes/upstream/main', 'origin/main');
+  const c = run(r.d, 'approve-by-policy', 'intent');
+  assert.strictEqual(c.code, 0, c.err);
+}));
+
 test('a policy tightened on the remote branch after the feature started applies at once', () => withIntent((r) => {
   run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
   // Someone merges a stricter policy to main; the feature branched before it.

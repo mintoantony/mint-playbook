@@ -219,7 +219,7 @@ approve them together with `tasks.md`. Task `T0` applies them in the first wave.
 
 ### Git conventions
 
-The playbook follows your team's git conventions through five config keys
+The playbook follows your team's git conventions through nine config keys
 (see [Configuration](#configuration)). The defaults reproduce the built-in workflow.
 
 - **Branch name.** `branchPrefix` (default `playbook/`) gives `<prefix><slug>`. `branchTemplate`,
@@ -257,13 +257,63 @@ The playbook follows your team's git conventions through five config keys
 - **Hooks and signing.** Nothing in the playbook skips your git hooks.
   Builders never pass `--no-verify`, and never turn off signing.
   A failing hook or signature fails the task or the command, with its output.
+  The commits and tags the CLI makes (`task merge`, `sync`, `release`) are signed exactly as git
+  signs your own: set `commit.gpgsign true` (and `tag.gpgsign true` for tags) and git signs them.
+  A signing failure is reported with git's error and nothing is retried unsigned; the branch is put
+  back where it was. A test fails the build if `lib/`, `bin/` or `hooks/` ever contains
+  `--no-verify`, `commit -n`, `--no-gpg-sign` or `gpgsign=false`, which the playbook never uses.
+  **How builders sign:** a builder commits in its worktree with plain `git commit`, so it uses the
+  repository's signing config (worktrees share it). Set it once in the repository or globally:
+  `git config commit.gpgsign true` and `git config user.signingkey <key>` (GPG), or
+  `git config gpg.format ssh` with `user.signingkey ~/.ssh/id_ed25519.pub` (SSH). The key must sign
+  without a prompt the agent cannot answer: a running `gpg-agent` with the passphrase cached, or an
+  SSH agent holding the key. Otherwise every builder commit fails with git's signing error.
+- **Remotes and forks.** `remote` (default `origin`) is the repository the playbook reads the
+  default branch from (`<remote>/HEAD`, for policy approvals) and opens pull requests against.
+  `pushRemote` (default: `remote`) is where the release skill pushes the feature branch. For a fork,
+  set `remote upstream` and `pushRemote origin`: the branch goes to your fork and the PR is opened
+  with `gh pr create --repo <upstream owner/repo> --head <fork owner>:<branch>`.
+  `config get remote` and `config get pushRemote` print the values in effect, defaults included.
+- **Release tag and CHANGELOG.** Off by default. With `config set changelog true`,
+  `playbook.js release [--version <x.y.z>]` prepends an entry to `CHANGELOG.md` (created with a
+  `# Changelog` heading when missing) and commits it as `docs(<slug>): changelog for v<version>`.
+  The entry holds the date, the feature title, the `Summary` and `Changes` sections of
+  `release-notes.md` and the feature's first-parent commits since its base (the task merge commits,
+  or the task commits with `squash` and `rebase`), without the playbook's `docs(<slug>):` commits.
+  With `config set releaseTag true` it then creates the annotated tag `v<version>` on the feature
+  branch tip. The version is `--version`, else the `version` in the project's `package.json`.
+  It runs only after the `release` gate is approved, on the feature branch with a clean tree;
+  the release skill runs it just before the push. A second run with the same version changes
+  nothing. Tags are never pushed: run `git push <remote> v<version>` when you want to share one.
+  With `squash` pull request merges the tagged commit does not end up on the base branch; tag
+  after the merge instead if that matters to you.
+- **Worktree cleanup.** `playbook.js worktrees prune [--dry-run] [--force]` removes the worktrees
+  of tasks that are `done` or `failed`, then git's stale worktree entries (`git worktree prune`).
+  A worktree with uncommitted changes or untracked files is never removed: it is listed as skipped.
+  `--force` is passed to `git worktree remove` only for worktrees that are clean (it removes
+  ones with submodules, for example). `--dry-run` only reports. The task branches are kept.
+- **Large repositories.** Builder worktrees are ordinary `git worktree` checkouts of the same
+  repository, so they share its object store and its clone settings:
+  - **Partial clone** (`git clone --filter=blob:none`) works as it is: each worktree fetches the
+    blobs it checks out on demand from the promisor remote, once, into the shared object store.
+    The remote must stay reachable while builders run.
+  - **Sparse checkout** is per worktree. A new worktree starts with the full tree unless you turn
+    sparse checkout on in it (`git sparse-checkout set <dirs>` inside the worktree), and the
+    playbook does not do that for you. A task's `owns`, `shared` and test files, and everything
+    the suite needs, must be inside the sparse cone, or the builder cannot write them and the
+    suite check runs on missing files. If you use sparse checkout, keep it in the main checkout
+    and check the result of `suite check`; the playbook has not been tested with sparse builders.
+  - Many parallel builders multiply the checked-out files, not the objects; lower `concurrency`
+    if disk space is the limit, and run `worktrees prune` after a build.
 
 **Release.**
 
 - Nothing is pushed until the `release` gate is approved.
-- After you approve the gate, run `/mint-playbook:release` again. If `git remote get-url origin`
-  and `gh auth status` both succeed, it asks you once, then pushes `playbook/<slug>` and opens a
-  PR with `gh` against the base branch (`branch.<feature branch>.playbookBase`).
+- After you approve the gate, run `/mint-playbook:release` again. If `git remote get-url <pushRemote>`
+  and `gh auth status` both succeed, it asks you once, then runs `playbook.js release` when
+  `changelog` or `releaseTag` is on, pushes `playbook/<slug>` to `pushRemote` (default `origin`)
+  and opens a PR with `gh` against the base branch (`branch.<feature branch>.playbookBase`) on
+  `remote`.
 - Otherwise the work stays on the local branch, ready for you to push.
 
 ## Commands
@@ -298,7 +348,7 @@ blocks the agent from running `playbook.js approve|reject|reopen` through Bash.
 `bin/playbook.js` is the only writer of `.playbook/`. Skills call it, and you can call it too:
 
 ```
-node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get | risk [check] | policy check | evidence verify | sync
+node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | config get | risk [check] | policy check | evidence verify | sync | release | worktrees prune
 ```
 
 `node <plugin>/bin/playbook.js` with no arguments prints the full usage.
@@ -770,6 +820,10 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
 | `commitStyle` | `conventional` | `conventional` (`feat(<slug>): <id> <title>`) or `plain` (`<id> <title>`) for builder commits. |
 | `commitTemplate` | none | Builder commit message with `{type}`, `{slug}`, `{id}` (required) and `{title}`. Wins over `commitStyle`. `null` clears it. |
 | `mergeStrategy` | `merge` | How task branches go into the feature branch: `merge`, `squash` or `rebase`. `sync` rebases with `rebase` and merges otherwise. |
+| `remote` | `origin` | The remote whose default branch policy approvals read and that pull requests target. `null` clears it. |
+| `pushRemote` | `remote` | Where the release skill pushes the feature branch; set it to your fork's remote. `null` clears it. |
+| `changelog` | `false` | `true`: `release` prepends a `CHANGELOG.md` entry and commits it. |
+| `releaseTag` | `false` | `true`: `release` creates the annotated tag `v<version>` (never pushed). |
 
 ### TDD modes
 
