@@ -110,6 +110,17 @@ test('github queue: a claimed issue is refused before any comment; ask releases 
   assert.strictEqual(A.claim('7', 'runC'), true);
 });
 
+test('github queue with tracker.assign false: claim and ask leave the assignee alone (GitHub Actions)', () => {
+  const shared = { labels: ['agent-ready'], comments: [] };
+  const edits = [];
+  const base = fakeGh(shared, false);
+  const A = github({ assign: 'false' }, { exec: (args, input) => { if (args[1] === 'edit') edits.push(args.join(' ')); return base(args, input); } }).queue;
+  assert.strictEqual(A.claim('7', 'runA'), true);
+  A.ask('7', 'Which page?');
+  assert.strictEqual(edits.length, 2);
+  for (const e of edits) assert.doesNotMatch(e, /assignee/);
+});
+
 test('queue.md keys that fold alike are refused; headless agents cannot reach the queue', () => {
   assert.throws(() => q.parse('## Q1: a\n## q1: b\n'), /two items with key q1/);
   assert.throws(() => q.parse('## Q_1: a\n## Q-1: b\n'), /two items/);

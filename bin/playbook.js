@@ -17,8 +17,9 @@ const { sync, release, worktrees } = require('../lib/cli/git');
 const relay = require('../lib/relay');
 const { policy } = require('../lib/cli/policy');
 const { pr } = require('../lib/cli/pr');
+const { publish } = require('../lib/cli/publish');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, release, worktrees, pr };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, release, worktrees, pr, publish };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t> [--bug] [--key <issue>]   status [--json]         next [--json]',
@@ -34,7 +35,8 @@ const USAGE = [
   '  evidence verify [--anchor <seq hash>] | head | show | summary | export',
   '  policy check   preflight [--settings <file>] [--json]',
   '  metrics [--since <date>] [--json] | metrics baseline [--since <date>]',
-  '  run [--once|--loop] [--max-cost <usd>] [--settings <file>]   resume <answer...>   queue [list]',
+  '  run [--once|--loop] [--max-cost <usd>] [--settings <file>] [--no-publish]   resume <answer...>   queue [list]',
+  '  publish   (GitHub Actions: the writes a run --no-publish left, re-checked)',
   '  queue add --title <t> --kind <kind> [--tier L0-L3] [--human] [--body-file <f>]   deps [--queue]',
   '  tracker sync [--dry-run] | tracker pending | tracker pr <url>',
   '  pr body | pr title | pr checks [--wait <min>] [--add] [--json] | pr comments [--add] [--json]',

@@ -58,6 +58,7 @@ Ask the user ONE multiple-choice question: which of these to propose (any combin
 - (a) Evals: copy `<skill base dir>/../evals/templates/evals/*` to `bootstrap/evals/`.
 - (b) PR review workflows: copy `<skill base dir>/../pr-review/templates/workflows/claude-review.yml` and `policy-check.yml` to `bootstrap/.github/workflows/`.
 - (c) Evals workflow: copy `<skill base dir>/../evals/templates/workflows/evals.yml` to `bootstrap/.github/workflows/`.
+- (d) Background runner (GitHub Actions, `tracker github` only): copy `<skill base dir>/../playbook/templates/workflows/playbook-runner.yml` to `bootstrap/.github/workflows/`. It runs `playbook.js run --once` on a schedule and when an issue gets `agent-ready`. Claude runs with a read-only token; a separate job without Claude does the pushes, statuses and merges. It needs the `ANTHROPIC_API_KEY` secret, the `PLAYBOOK_MAX_RUN_USD` and `PLAYBOOK_MAX_STAGE_USD` repository variables, and the sandbox settings committed in `.claude/settings.json` (README, "Scheduled runs in GitHub Actions"). Tell the user to pin its `PLUGIN_REF` to a mint-playbook tag or commit.
 
 Skip any file whose target already exists in the project root (for example `.github/workflows/evals.yml` or `evals/run-evals.js`) and tell the user which were skipped. Declined choices are not written.
 
