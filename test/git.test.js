@@ -741,18 +741,23 @@ test('worktrees prune: ignored files need --force; dirty, unmerged, main and for
   const wt = (n) => `${r.d}-wt${n}`;
   const outside = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-outside-')));
   try {
-    commit(r, '.gitignore', '.playbook/\n.env\n', 'ignore');
-    for (const n of [0, 1, 2]) r.g('worktree', 'add', '-q', '-b', `w${n}`, wt(n), r.branch);
-    r.g('worktree', 'add', '-q', '--detach', wt(3), r.branch);
-    r.g('worktree', 'add', '-q', '-b', 'w4', wt(4), r.branch);
+    commit(r, '.gitignore', '.playbook/\n.playbook-*/\n.env\n', 'ignore');
+    for (const n of [0, 1, 2, 6, 7]) r.g('worktree', 'add', '-q', '-b', `w${n}`, wt(n), r.branch);
+    for (const n of [3, 4, 5]) r.g('worktree', 'add', '-q', '--detach', wt(n), r.branch);
     fs.writeFileSync(path.join(wt(0), '.env'), 'SECRET=1\n'); // ignored only
     fs.writeFileSync(path.join(wt(1), '.env'), 'SECRET=1\n');
     fs.writeFileSync(path.join(wt(1), 'scratch.txt'), 'untracked work\n'); // ignored and untracked
-    fs.mkdirSync(path.join(wt(2), '.playbook'));
-    fs.writeFileSync(path.join(wt(2), '.playbook', 'active-task.json'), '{}'); // the playbook's own state
-    execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'lost work'], { cwd: wt(3) }); // detached, unmerged
-    execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'squashed work'], { cwd: wt(4) }); // merged as a squash
-    const w4tip = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: wt(4) }).toString().trim();
+    const state = (dir) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'active-task.json'), '{}'); };
+    state(path.join(wt(2), '.playbook')); // the playbook's own state: not user content
+    state(path.join(wt(6), '.playbook-foo')); // only the exact .playbook/ at the root is exempt
+    state(path.join(wt(7), 'sub', '.playbook'));
+    const tip = (n, msg) => {
+      execFileSync('git', ['commit', '-q', '--allow-empty', '-m', msg], { cwd: wt(n) });
+      return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: wt(n) }).toString().trim();
+    };
+    tip(3, 'lost work'); // failed, detached, unmerged
+    r.g('branch', 'keep', tip(4, 'kept work')); // done, detached, its sha held by a branch
+    const loose = tip(5, 'loose work'); // done, detached, its recorded sha held by no branch
     fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep\n');
     const file = path.join(r.d, '.playbook', 'state.json');
     const st = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -761,7 +766,10 @@ test('worktrees prune: ignored files need --force; dirty, unmerged, main and for
       B: { status: 'failed', worktree: wt(1), branch: 'w1' },
       C: { status: 'done', worktree: wt(2), branch: 'w2' },
       D: { status: 'failed', worktree: wt(3) },
-      E: { status: 'done', worktree: wt(4), branch: 'w4', sha: w4tip },
+      E: { status: 'done', worktree: wt(4), sha: r.g('rev-parse', 'keep') },
+      F: { status: 'done', worktree: wt(5), sha: loose },
+      G: { status: 'done', worktree: wt(6), branch: 'w6' },
+      H: { status: 'done', worktree: wt(7), branch: 'w7' },
       M: { status: 'done', worktree: r.d, branch: r.branch },
       O: { status: 'done', worktree: outside },
     });
@@ -774,21 +782,25 @@ test('worktrees prune: ignored files need --force; dirty, unmerged, main and for
     assert.match(c.out, /removed f C/);
     assert.match(c.out, /skip f D \(failed\).*commits on a detached HEAD/);
     assert.match(c.out, /removed f E/);
+    assert.match(c.out, /skip f F \(done\).*commits on a detached HEAD/);
+    assert.match(c.out, /skip f G \(done\).*ignored files[^\n]*\n!! \.playbook-foo\//);
+    assert.match(c.out, /skip f H \(done\).*ignored files[^\n]*\n!! sub\//);
     assert.doesNotMatch(c.out, /f [MO] /);
-    assert.match(c.out, /2 removed, 3 skipped/);
+    assert.match(c.out, /2 removed, 6 skipped/);
     assert.ok(fs.existsSync(path.join(wt(0), '.env')));
 
     c = run(r.d, 'worktrees', 'prune', '--force');
     assert.strictEqual(c.code, 0, c.err);
     assert.match(c.out, /removed f A/);
-    assert.match(c.out, /1 removed, 2 skipped/);
+    assert.match(c.out, /3 removed, 3 skipped/);
     assert.ok(!fs.existsSync(wt(0)));
     assert.ok(fs.existsSync(path.join(wt(1), 'scratch.txt')), '--force never removes a dirty worktree');
     assert.ok(fs.existsSync(wt(3)), '--force never drops unmerged commits');
+    assert.ok(fs.existsSync(wt(5)), 'a recorded sha that no branch holds saves nothing');
     assert.ok(fs.existsSync(path.join(r.d, 'a.txt')), 'the main checkout stays');
     assert.ok(fs.existsSync(path.join(outside, 'keep.txt')), 'a path outside the repo is left alone');
   } finally {
-    for (const n of [0, 1, 2, 3, 4]) {
+    for (const n of [0, 1, 2, 3, 4, 5, 6, 7]) {
       try { r.g('worktree', 'remove', '--force', wt(n)); } catch { /* gone */ }
       clean(wt(n));
     }

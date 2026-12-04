@@ -294,7 +294,8 @@ The playbook follows your team's git conventions through nine config keys
   Run it with `--dry-run` first: that only reports what it would remove and what it skips.
   Never removed, even with `--force`, and listed as skipped: a worktree with uncommitted changes or
   untracked files, and one whose HEAD (a detached HEAD, or its branch) has commits that no other
-  branch holds, unless it is the tip a `done` task merged (`task set --sha`). The main checkout
+  branch holds (after a `squash` or `rebase` merge that includes a task branch: delete the branch
+  with `git branch -D` once you are sure, or remove the worktree by hand). The main checkout
   and task paths that are not worktrees of this repository are never touched.
   A worktree with **ignored files** (a `.env`, build output, `node_modules/`) is skipped too, with
   the files listed, because removing the worktree deletes them. `--force` removes such a worktree
