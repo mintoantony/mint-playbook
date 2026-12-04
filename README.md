@@ -436,8 +436,7 @@ A bug does not need an intent, a spec and a plan. Create its feature in the bug 
   `QUESTION: Could not reproduce: <what was tried>`, and the runner parks the feature with it.
 - **Limits.** The lane is chosen by hand when the feature is created; the queue does not route bugs
   to it yet. `task set done` reads the last 10 proof runs kept in the state, so a red run older
-  than that has to be repeated. Headless runs still park at the build, because the runner refuses
-  `proof` from a stage. A feature cannot switch lanes.
+  than that has to be repeated. A feature cannot switch lanes.
 
 ### Headless runs
 

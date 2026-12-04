@@ -33,6 +33,30 @@ function repo() {
 
 const next = (d) => JSON.parse(run(d, 'next', '--json').out);
 
+test('bug lane: risk propose --kind works before the bug gate and is fixed after it', () => {
+  const r = repo();
+  try {
+    assert.strictEqual(run(r.d, 'init', 'b', '--title', 'B', '--bug').code, 0);
+    const p = run(r.d, 'risk', 'propose', 'L1', '--kind', 'bugfix');
+    assert.strictEqual(p.code, 0, p.err);
+    assert.strictEqual(r.st().features.b.risk.kind, 'bugfix');
+    r.doc('b', 'bug.md');
+    run(r.d, 'request', 'bug');
+    run(r.d, 'approve', 'bug');
+    assert.match(run(r.d, 'risk', 'propose', '--kind', 'feature').err, /kind is fixed once the bug gate is approved/);
+  } finally { r.done(); }
+});
+
+test('bug lane: only T0 may be a bootstrap task', () => {
+  const tasksLib = require('../lib/tasks');
+  const t = (id, kind) => ({ id, kind, tests: [], owns: ['src/x.js'], covers: [], depends_on: [], shared: [] });
+  const errs = tasksLib.validate([t('T0', 'bootstrap'), t('T1', 'bootstrap')], [], { tdd: 'strict', lane: 'bug' }).map((e) => e.msg);
+  assert.ok(errs.some((m) => /T1: only T0 may be a bootstrap task/.test(m)), errs.join('\n'));
+  assert.ok(errs.some((m) => /task T1 must name its test file/.test(m)), 'a non-T0 bootstrap task still needs its tests');
+  assert.ok(!errs.some((m) => /T0: only T0|task T0 must name its test/.test(m)), errs.join('\n'));
+  assert.ok(!tasksLib.validate([t('T0', 'bootstrap'), t('T1', 'bootstrap')], [], {}).some((e) => /only T0/.test(e.msg)), 'other lanes are unchanged');
+});
+
 test('bug lane: gates run bug, tasks, review, release; bug.md is the first document', () => {
   const r = repo();
   try {
