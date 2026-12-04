@@ -11,11 +11,12 @@ const { preflight } = require('../lib/cli/preflight');
 const { metrics } = require('../lib/cli/metrics');
 const { run, resume } = require('../lib/cli/run');
 const { tracker } = require('../lib/cli/tracker');
+const { queue } = require('../lib/cli/queue');
 const { sync } = require('../lib/cli/git');
 const relay = require('../lib/relay');
 const { policy } = require('../lib/cli/policy');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, sync };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, sync };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t> [--bug]   status [--json]         next [--json]',
@@ -31,7 +32,7 @@ const USAGE = [
   '  evidence verify [--anchor <seq hash>] | head | show | summary | export',
   '  policy check   preflight [--settings <file>] [--json]',
   '  metrics [--since <date>] [--json] | metrics baseline [--since <date>]',
-  '  run [--once|--loop] [--max-cost <usd>] [--settings <file>]   resume <answer...>',
+  '  run [--once|--loop] [--max-cost <usd>] [--settings <file>]   resume <answer...>   queue [list]',
   '  tracker sync [--dry-run] | tracker pending',
   '  (all but init/feature accept --feature <slug>)',
 ].join('\n') + '\n';

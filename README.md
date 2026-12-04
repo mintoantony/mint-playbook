@@ -406,17 +406,38 @@ write state itself.
 - The runner, outside the sandbox, executes the command and answers.
 - The skills work unchanged.
 - The runner refuses these commands from a stage:
-  - `approve`, `approve-by-policy`, `reject`, `reopen`, `record-verdict`, `resume`, `run` and
-    `preflight`;
+  - `approve`, `approve-by-policy`, `reject`, `reopen`, `record-verdict`, `resume`, `run`,
+    `preflight`, `tracker` and `queue`;
   - every `config` change;
-  - `suite` and `proof`, because they run the test and proof commands, which are code the agent
-    wrote, and the runner is outside the sandbox;
+  - `sync` and `task merge`, because git runs hooks the agent can write, outside the sandbox;
   - any command whose cwd is outside the repository.
 
-  A refused command parks the feature with the refusal as the reason. **Limit:** a build stage
-  that needs `suite` or `proof` parks for now, so unattended runs cover the document stages and
-  a build only up to that point.
+  A refused command parks the feature with the refusal as the reason. `suite` and `proof` run
+  inside `srt` (see "Tests and proofs in a headless stage" under Headless runs).
 - **A hung stage** is killed after an hour, and the feature parks.
+
+**The work queue.** When no feature is in flight, the runner takes the next item from the queue:
+
+- **Where items come from.** With `tracker github`, the queue is the open issues labelled
+  `agent-ready`, oldest first. With no tracker, it is `docs/playbook/queue.md`, where each
+  `## <key>: <title>` heading is an item and the text under it is the item's description.
+- **Claiming.** Two runners never take the same item.
+  - On GitHub, the runner adds itself as assignee, adds the `in-progress` label and posts a claim
+    comment. It then reads the issue again; the first claim since the last release wins, and the
+    other runner moves on.
+  - Locally, a claim is a file created in `.playbook/queue/`, which only one runner can create.
+- **Triage.** One `claude -p` session reads the item and answers with its kind (`feature`,
+  `bugfix` or `maintenance`) and risk tier. The runner starts feature `issue-<n>` (or `q-<key>`)
+  with that kind and proposed tier, and writes the item to `docs/playbook/<slug>/request.md`.
+  A `bugfix` item starts in the bug fast lane (below).
+  The proposal can only raise the tier: the floor from the diff still applies.
+- **Unclear items.** If triage asks a question, or gives no kind and tier, the item is not
+  started. On GitHub, the question is posted as a comment, `needs-human` replaces `in-progress`,
+  and a person removes `needs-human` to put the item back. Locally, `queue` shows the question,
+  and a person deletes the item's file in `.playbook/queue/` to put it back.
+- **`playbook.js queue`** lists the ready items and, locally, the claimed and parked ones.
+- **Limits.** Only `tracker github` and the local file have a queue. A claim is not released when
+  its feature is done; the issue keeps `in-progress` until a person or the PR loop (L3-11) closes it.
 
 ### Bug fast lane
 
@@ -434,8 +455,8 @@ A bug does not need an intent, a spec and a plan. Create its feature in the bug 
   red-then-green proof.
 - **Cannot reproduce.** A headless stage that cannot reproduce the bug as a failing test ends with
   `QUESTION: Could not reproduce: <what was tried>`, and the runner parks the feature with it.
-- **Limits.** The lane is chosen by hand when the feature is created; the queue does not route bugs
-  to it yet. `task set done` reads the last 10 proof runs kept in the state, so a red run older
+- **Limits.** A person picks the lane with `--bug`; the queue picks it for items triaged as
+  `bugfix`. `task set done` reads the last 10 proof runs kept in the state, so a red run older
   than that has to be repeated. A feature cannot switch lanes.
 
 ### Headless runs
@@ -497,7 +518,7 @@ these:
   - the effective settings turn the sandbox on with no way out, and `excludedCommands` is empty;
   - `denyWrite` covers `.playbook/`, the policy file, `release/approved-changes.json`, the
     evidence exports, the project's `.claude/settings.json` and `.claude/settings.local.json`,
-    and every `protected` glob;
+    the work queue `docs/playbook/queue.md`, and every `protected` glob;
   - `maxRunUsd` and `maxStageUsd` are set.
 
   **Where the settings come from.**
@@ -518,7 +539,7 @@ these:
     "filesystem": {
       "denyWrite": [".playbook/**", "playbook-policy.yaml", "release/approved-changes.json",
                     "docs/playbook/*/evidence.jsonl", ".claude/settings.json",
-                    ".claude/settings.local.json"]
+                    ".claude/settings.local.json", "docs/playbook/queue.md"]
     }
   }
   ```
