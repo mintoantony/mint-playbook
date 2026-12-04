@@ -44,6 +44,8 @@ if (mode === 'intent') {
   result = 'requested: ' + r.status;
 } else if (mode === 'question') {
   result = 'I need input.\\nQUESTION: Which database should it use?';
+} else if (mode === 'norepro') {
+  result = 'The steps pass here.\\nQUESTION: Could not reproduce: ran the issue steps and npm test; both pass';
 } else if (mode === 'approve') {
   const r = pb('approve', 'intent');
   result = 'approve exit ' + r.status + ' ' + r.stderr.trim();
@@ -165,7 +167,27 @@ test('a question parks the feature; resume records the answer and the next stage
   assert.match(s.calls()[1].args[1], /docs\/playbook\/x\/questions\.md/);
 }));
 
-test('the relay refuses a person\'s commands', () => withSetup(async (s) => {
+test('bug lane: a bug the stage cannot reproduce parks with what was tried', async () => {
+  const s = setup();
+  try {
+    assert.strictEqual((await s.cli('init', 'x', '--title', 'X', '--bug')).code, 0);
+    await s.cli('config', 'set', 'maxRunUsd', '10');
+    await s.cli('config', 'set', 'maxStageUsd', '4');
+    s.stage('norepro');
+    await s.cli('run', '--once');
+    assert.match(s.calls()[0].args[1], /write-bug \(gate bug\)[\s\S]*QUESTION: Could not reproduce: <what was tried>/);
+    assert.match(s.st().features.x.parked.reason, /^Question: Could not reproduce: ran the issue steps and npm test/);
+    assert.match(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8'), /Could not reproduce/);
+  } finally { s.done(); }
+});
+
+test('the full lane\'s prompt has no bug-lane line', () => withSetup(async (s) => {
+  s.stage('nothing');
+  await s.cli('run', '--once');
+  assert.doesNotMatch(s.calls()[0].args[1], /Could not reproduce/);
+}));
+
+test('the relay refuses a person\'s commands',() => withSetup(async (s) => {
   s.stage('approve');
   await s.cli('run', '--once');
   const log = fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8');

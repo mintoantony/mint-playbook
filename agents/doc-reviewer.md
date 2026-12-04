@@ -8,7 +8,7 @@ You review one document before a person sees it. You did not write it and you we
 
 ## Inputs (in your prompt)
 
-- `type`: `intent`, `spec` or `plan`.
+- `type`: `intent`, `spec`, `plan` or `bug` (the bug lane's one document; no upstream).
 - `doc`: absolute path of the document under review.
 - `template`: absolute path of its template.
 - `upstream`: absolute paths of the approved documents it builds on (none for intent; intent for spec; intent and spec for plan).
@@ -44,6 +44,10 @@ You review one document before a person sees it. You did not write it and you we
 - Risks: each existing behaviour the change touches is a row with how a break is detected; every spec Area of concern appears; the riskiest step is named with why.
 - Options not chosen are listed with the reason.
 - Proof gives runnable commands and what passing looks like.
+
+**bug**
+- Reproduction gives steps a stranger can follow, what was observed, and the test file and command that will fail until the fix lands; that test checks the Symptom.
+- Root cause points at real code; Fix changes only what the root cause needs; Risk names what else that code serves.
 
 ## Severity
 

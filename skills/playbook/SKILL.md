@@ -7,6 +7,8 @@ description: Drives one feature through the mint-playbook gates (intent, spec, p
 
 You move one feature through the gates `intent → spec → plan → tasks → review → release`. The CLI owns the state. Ask it what to do next, do that one step, and stop at every gate.
 
+**Bug fast lane.** When the work is fixing a bug (a defect report, a failing behaviour, an issue labelled bug), create the feature with `--bug` added to `init` or `feature new`. Its gates are `bug → tasks → review → release`: one `bug.md` (symptom, reproduction, root cause, fix, risk) replaces intent, spec and plan, and every task must record a failing test (`proof --red`) before its green proof. Wherever a later step reads `intent.md`, `spec.md` or `plan.md`, it reads `bug.md` instead.
+
 ## The CLI
 
 This skill's base directory is shown when it loads. Run the CLI as:
@@ -57,6 +59,7 @@ Run `playbook.js next --json`. It prints `{feature, stage, gate, action, doc, re
 | `action` | Do |
 |---|---|
 | `write-intent` | Run the `mint-playbook:capture-intent` skill. |
+| `write-bug` | Run the `mint-playbook:write-bug` skill (bug lane). It writes `bug.md` and requests the `bug` gate; then the loop goes to `split-tasks`. |
 | `write-spec` | Run the `mint-playbook:write-spec` skill. |
 | `write-plan` | Run the `mint-playbook:plan-mode` skill. |
 | `split-tasks` | Run the `mint-playbook:split-tasks` skill. |
@@ -91,7 +94,7 @@ To approve, type:  /mint-playbook:approve <gate>
 To reject, type:   /mint-playbook:reject <gate> "<what to change>"
 ```
 
-   - The Review line applies to `intent`, `spec` and `plan`. If that gate's review record is missing, run the review loop (`<skill base dir>/review-loop.md`) before showing the pack. Drop the line for other gates.
+   - The Review line applies to `intent`, `spec`, `plan` and `bug`. If that gate's review record is missing, run the review loop (`<skill base dir>/review-loop.md`) before showing the pack. Drop the line for other gates.
    - For `tasks`, add a "Bootstrap proposals" list (each file in `docs/playbook/<slug>/bootstrap/`, one line on what it adds) and the wave count from `playbook.js waves`. The approval covers both.
 3. **Stop.** This message is the last of your turn, even when the next step is obvious. Recommendations or remarks go in the bullets, never in place of the two commands.
 
@@ -108,6 +111,7 @@ When the user answers:
 | `gate` | Skill |
 |---|---|
 | `intent` | `mint-playbook:capture-intent` |
+| `bug` | `mint-playbook:write-bug` |
 | `spec` | `mint-playbook:write-spec` |
 | `plan` | `mint-playbook:plan-mode` |
 | `tasks` | `mint-playbook:split-tasks` |

@@ -310,6 +310,7 @@ node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | co
 | `playbook` | Orchestrator. Works out the next action, runs that step, stops at every gate. |
 | `capture-intent` | Questions and the intent-analyst draft give `intent.md`. |
 | `write-spec` | Discovery or stack choice; the spec-architect draft gives `spec.md`. |
+| `write-bug` | Bug lane only: reproduces the bug, then writes `bug.md` in place of intent, spec and plan. See [Bug fast lane](#bug-fast-lane). |
 | `plan-mode` | The planner draft, then interrogation ("what could break, riskiest step, options not chosen"), gives `plan.md`. |
 | `split-tasks` | The task-splitter draft, checked with `tasks validate` until it is clean, gives `tasks.md` plus bootstrap proposals. |
 | `claude-md` | Bootstrap proposals; records the `setup`, `test`, `lint` and `format` commands. |
@@ -416,6 +417,27 @@ write state itself.
   that needs `suite` or `proof` parks for now, so unattended runs cover the document stages and
   a build only up to that point.
 - **A hung stage** is killed after an hour, and the feature parks.
+
+### Bug fast lane
+
+A bug does not need an intent, a spec and a plan. Create its feature in the bug lane with
+`init <slug> --title <t> --bug` or `feature new <slug> --title <t> --bug`:
+
+- **Gates.** `bug → tasks → review → release`. The first document is `docs/playbook/<slug>/bug.md`
+  (Symptom, Reproduction, Root cause, Fix, Risk), written by the `write-bug` skill. A policy may
+  name `bug` in its gate lists like any other gate, so it can approve it at L0–L1 once a clean
+  doc review is recorded. Release stays as the policy and the deploy servers say.
+- **Red, then green.** Every task except `T0` is a bug fix, whatever `tdd` says: it must name its
+  test files in `tests`, its locked tests are guarded by H3, and it needs a `proof --red` run
+  before a green run of the same tests. Without that, `task check` fails and `task set <id> done`
+  is refused. Both runs go into the evidence ledger, so every bug PR from this lane carries a
+  red-then-green proof.
+- **Cannot reproduce.** A headless stage that cannot reproduce the bug as a failing test ends with
+  `QUESTION: Could not reproduce: <what was tried>`, and the runner parks the feature with it.
+- **Limits.** The lane is chosen by hand when the feature is created; the queue does not route bugs
+  to it yet. `task set done` reads the last 10 proof runs kept in the state, so a red run older
+  than that has to be repeated. Headless runs still park at the build, because the runner refuses
+  `proof` from a stage. A feature cannot switch lanes.
 
 ### Headless runs
 
