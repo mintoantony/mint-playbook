@@ -12,7 +12,7 @@ const BIN = path.join(__dirname, '..', 'bin', 'playbook.js');
 const SANDBOX = {
   sandbox: {
     enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true,
-    filesystem: { denyWrite: ['.playbook/**', 'playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json', 'src/auth/**'] },
+    filesystem: { denyWrite: ['.playbook/**', 'playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json', 'docs/playbook/queue.md', 'src/auth/**'] },
   },
 };
 
@@ -42,6 +42,8 @@ if (mode === 'intent') {
   fs.writeFileSync(path.join('docs', 'playbook', slug, 'intent.md'), 'intent');
   const r = pb('request', 'intent', '--feature', slug);
   result = 'requested: ' + r.status;
+} else if (mode === 'triage') {
+  result = 'KIND: bugfix\\nTIER: L2';
 } else if (mode === 'question') {
   result = 'I need input.\\nQUESTION: Which database should it use?';
 } else if (mode === 'approve') {
@@ -104,7 +106,7 @@ function setup() {
   const st = () => JSON.parse(fs.readFileSync(path.join(d, '.playbook', 'state.json'), 'utf8'));
   const done = () => { fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); };
   const srtCalls = () => (fs.existsSync(process.env.SRT_LOG) ? fs.readFileSync(process.env.SRT_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-  return { d, cli, calls, srtCalls, stage, st, done };
+  return { d, ctx, cli, calls, srtCalls, stage, st, done };
 }
 
 async function withSetup(fn) {
@@ -116,6 +118,81 @@ async function withSetup(fn) {
     await fn(s);
   } finally { s.done(); }
 }
+
+// The queue (L3-9): with feature x parked, the runner takes the next item from docs/playbook/queue.md.
+function queued(s) {
+  const st = s.st();
+  st.features.x.parked = { reason: 'test', at: 'now' };
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+  fs.mkdirSync(path.join(s.d, 'docs', 'playbook'), { recursive: true });
+  fs.writeFileSync(path.join(s.d, 'docs', 'playbook', 'queue.md'), '# Queue\n\n## Q1: Fix the login redirect\nAfter login the user lands on /404.\n');
+}
+
+test('the runner claims a queue item, triages it and starts a feature from it', () => withSetup(async (s) => {
+  queued(s);
+  assert.match((await s.cli('queue')).out, /ready Q1: Fix the login redirect/);
+  s.stage('triage');
+  const r = await s.cli('run', '--once');
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /queue Q1: started feature q-q1 \(bugfix, L2\)/);
+  assert.match(s.calls()[0].args[1], /^Triage one work item[\s\S]*After login the user lands on \/404/);
+  const f = s.st().features['q-q1'];
+  assert.deepStrictEqual([f.risk.kind, f.risk.proposed, f.source.queue], ['bugfix', 'L2', 'Q1']);
+  assert.match(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'q-q1', 'request.md'), 'utf8'), /lands on \/404/);
+  assert.match((await s.cli('queue')).out, /no ready items[\s\S]*claimed Q1/);
+  // The next stage of the new feature names the request.
+  s.stage('nothing');
+  await s.cli('run', '--once');
+  assert.match(s.calls()[1].args[1], /feature q-q1[\s\S]*request\.md/);
+}));
+
+test('an unclear queue item parks for a person, with no feature and no guess', () => withSetup(async (s) => {
+  queued(s);
+  s.stage('question');
+  const r = await s.cli('run', '--once');
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /queue Q1: needs a person \(Question: Which database should it use\?\)|queue Q1: needs a person \(Which database should it use\?\)/);
+  assert.strictEqual(s.st().features['q-q1'], undefined);
+  assert.match((await s.cli('queue')).out, /needs a person Q1: Which database/);
+  assert.match((await s.cli('run', '--once')).out, /queue is empty/, 'a parked item is not taken again');
+}));
+
+test('a queue error ends the run like an empty queue, and a feature that cannot start parks the item', () => withSetup(async (s) => {
+  queued(s);
+  const runWith = async (tracker) => {
+    let out = '';
+    const rc = await main(['node', 'playbook', 'run', '--once'], { ...s.ctx, tracker, stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} } });
+    return { rc, out };
+  };
+  let r = await runWith({ name: 'github', queue: { ready: () => { throw new Error('gh: not logged in'); } } });
+  assert.deepStrictEqual([r.rc, /queue: gh: not logged in/.test(r.out)], [0, true], r.out);
+  // The feature's slug is taken, so feature new fails: the item parks and nothing is half-started.
+  assert.strictEqual((await s.cli('feature', 'new', 'issue-5', '--title', 'T')).code, 0);
+  const st = s.st();
+  st.features['issue-5'].parked = { reason: 'test', at: 'now' };
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+  const asked = [];
+  s.stage('triage');
+  r = await runWith({ name: 'github', queue: { ready: () => [{ key: '5', title: 'T', body: '' }], claim: () => true, ask: (k, q) => asked.push(q) } });
+  assert.strictEqual(r.rc, 0);
+  assert.match(asked[0], /could not start feature issue-5: feature issue-5 already exists/);
+  assert.strictEqual(s.st().features['issue-5'].source, undefined);
+}));
+
+test('a queue item goes to the tracker adapter, and a question is posted there', () => withSetup(async (s) => {
+  const st = s.st();
+  st.features.x.parked = { reason: 'test', at: 'now' };
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+  const asked = [];
+  const item = { key: '12', title: 'Something', body: '', url: 'u' };
+  const tracker = { name: 'github', queue: { ready: () => [item], claim: () => true, ask: (k, q) => asked.push([k, q]) } };
+  s.stage('question');
+  let out = '';
+  const rc = await main(['node', 'playbook', 'run', '--once'], { ...s.ctx, tracker, stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} } });
+  assert.strictEqual(rc, 0);
+  assert.deepStrictEqual(asked, [['12', 'Which database should it use?']]);
+  assert.match(out, /queue 12: needs a person/);
+}));
 
 test('run refuses to start when preflight fails', () => withSetup(async (s) => {
   fs.rmSync(path.join(s.d, '.claude', 'settings.json'));
