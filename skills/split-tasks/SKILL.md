@@ -31,6 +31,7 @@ Every rule holds for the finished `tasks.md`:
    - A later gate: tasks is approved and locked. Changing it needs `/mint-playbook:reopen tasks`. Stop.
    - `next` fails with a `playbook: ...` error: show the error to the user and run the `mint-playbook:playbook` skill, which handles it. Stop here.
 2. Read `spec.md` and `plan.md` in `docs/playbook/<slug>/`. If `doc` exists, read it: this is a revision, and `reason` (if any) says what to change.
+   - **Bug lane** (`lane: bug` in `playbook.js status`): there is no spec or plan; `bug.md` takes their place everywhere below. Skip section 2 (bootstrap proposals): `T0` owns nothing and its proof is `node -e "process.exit(0)"`. Every other task is a bug fix: it names its failing test file(s) in `tests` and owns them.
 
 ## 2. Bootstrap proposals
 

@@ -192,7 +192,7 @@ Clean code: <absolute path of <skill base dir>/../clean-code/SKILL.md>    (read 
 ## Rules, in order
 a. node "<CLI>" task start <id>
 b. Run the setup command (node "<CLI>" config get setup; null means none).
-c. Tests first, then code. Edit only files matching owns; append to shared files, never rewrite them. For kind: bugfix, commit the failing test first and lock it with node "<CLI>" task lock-tests <path>.
+c. Tests first, then code. Edit only files matching owns; append to shared files, never rewrite them. For kind: bugfix (and every task of a bug-lane feature), commit the failing test first, lock it with node "<CLI>" task lock-tests <path>, and record it with node "<CLI>" proof --red before the fix; without that red run the task cannot pass task check or be marked done.
 c2. Clean code: write the code following the clean-code skill (build mode) and SOLID with judgment. Once the tests pass, read your own diff, fix what the skill finds inside owns in small steps (proof after each), and list problems outside your task as follow-ups.
 d. Run the format command (node "<CLI>" config get format) on the files you changed, then the proof: PLAYBOOK_PORT_OFFSET=<n> node "<CLI>" proof. Fix the code until it passes.
 e. Commit only the files you changed inside owns and shared: git add -- <those paths>, then git commit -m "<message>" with exactly the message node "<CLI>" task message <id> prints, for every commit of the task (add --allow-empty when nothing changed; there must be a commit). Never git add -A. Never pass --no-verify; a failing commit hook is fixed or reported.

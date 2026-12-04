@@ -46,6 +46,8 @@ if (mode === 'intent') {
   result = 'KIND: bugfix\\nTIER: L2';
 } else if (mode === 'question') {
   result = 'I need input.\\nQUESTION: Which database should it use?';
+} else if (mode === 'norepro') {
+  result = 'The steps pass here.\\nQUESTION: Could not reproduce: ran the issue steps and npm test; both pass';
 } else if (mode === 'approve') {
   const r = pb('approve', 'intent');
   result = 'approve exit ' + r.status + ' ' + r.stderr.trim();
@@ -137,7 +139,7 @@ test('the runner claims a queue item, triages it and starts a feature from it', 
   assert.match(r.out, /queue Q1: started feature q-q1 \(bugfix, L2\)/);
   assert.match(s.calls()[0].args[1], /^Triage one work item[\s\S]*After login the user lands on \/404/);
   const f = s.st().features['q-q1'];
-  assert.deepStrictEqual([f.risk.kind, f.risk.proposed, f.source.queue], ['bugfix', 'L2', 'Q1']);
+  assert.deepStrictEqual([f.risk.kind, f.risk.proposed, f.source.queue, f.lane], ['bugfix', 'L2', 'Q1', 'bug'], 'a bugfix item starts in the bug lane');
   assert.match(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'q-q1', 'request.md'), 'utf8'), /lands on \/404/);
   assert.match((await s.cli('queue')).out, /no ready items[\s\S]*claimed Q1/);
   // The next stage of the new feature names the request.
@@ -207,6 +209,13 @@ test('a preset kind and tier start the feature with no triage stage', () => with
   assert.match(r.out, /queue Q1: started feature q-q1 \(maintenance, L0\)/, r.out);
   assert.strictEqual(s.calls().length, 0, 'no claude stage');
   assert.deepStrictEqual([s.st().features['q-q1'].risk.kind, s.st().features['q-q1'].risk.proposed], ['maintenance', 'L0']);
+  assert.notStrictEqual(s.st().features['q-q1'].lane, 'bug', 'a maintenance item stays in the normal lane');
+}));
+
+test('a preset bugfix item goes to the bug lane', () => withSetup(async (s) => {
+  presetQueue(s, 'kind: bugfix\ntier: L1');
+  assert.match((await s.cli('run', '--once')).out, /started feature q-q1 \(bugfix, L1\)/);
+  assert.strictEqual(s.st().features['q-q1'].lane, 'bug');
 }));
 
 test('triage keeps a preset kind and gives the tier when none is preset', () => withSetup(async (s) => {
@@ -317,7 +326,27 @@ test('a question parks the feature; resume records the answer and the next stage
   assert.match(s.calls()[1].args[1], /docs\/playbook\/x\/questions\.md/);
 }));
 
-test('the relay refuses a person\'s commands', () => withSetup(async (s) => {
+test('bug lane: a bug the stage cannot reproduce parks with what was tried', async () => {
+  const s = setup();
+  try {
+    assert.strictEqual((await s.cli('init', 'x', '--title', 'X', '--bug')).code, 0);
+    await s.cli('config', 'set', 'maxRunUsd', '10');
+    await s.cli('config', 'set', 'maxStageUsd', '4');
+    s.stage('norepro');
+    await s.cli('run', '--once');
+    assert.match(s.calls()[0].args[1], /write-bug \(gate bug\)[\s\S]*QUESTION: Could not reproduce: <what was tried>/);
+    assert.match(s.st().features.x.parked.reason, /^Question: Could not reproduce: ran the issue steps and npm test/);
+    assert.match(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8'), /Could not reproduce/);
+  } finally { s.done(); }
+});
+
+test('the full lane\'s prompt has no bug-lane line', () => withSetup(async (s) => {
+  s.stage('nothing');
+  await s.cli('run', '--once');
+  assert.doesNotMatch(s.calls()[0].args[1], /Could not reproduce/);
+}));
+
+test('the relay refuses a person\'s commands',() => withSetup(async (s) => {
   s.stage('approve');
   await s.cli('run', '--once');
   const log = fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8');
