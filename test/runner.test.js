@@ -259,10 +259,39 @@ test('the run releases a finished item once, through the tracker or, with --no-p
   assert.match(r.out, /queue 12: not released \(gh: offline\); trying again next run/);
   assert.strictEqual(s.st().features.x.source.released, false);
   // In Actions the runner job writes nothing: publish releases it.
-  r = await runWith(s, tracker, '--no-publish');
+  const reading = { name: 'github', queue: { ...tracker.queue, finished: () => false } };
+  r = await runWith(s, reading, '--no-publish');
   assert.deepStrictEqual(finished, ['12']);
   const plan = JSON.parse(fs.readFileSync(path.join(s.d, '.playbook', 'publish.json'), 'utf8'));
   assert.deepStrictEqual(plan.queue, [{ finish: '12' }]);
+}));
+
+test('--no-publish plans the release on every run until the tracker shows it done (#73)', () => withSetup(async (s) => {
+  parkX(s);
+  const st = s.st();
+  st.features.x.source = { queue: '12', url: 'https://github.com/o/r/issues/12', released: false };
+  st.features.x.pr = { state: 'merged' };
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+  // The issue as the tracker shows it; publish's finish is what changes it.
+  const issue = { open: true, claimed: true };
+  const finished = () => !issue.open && !issue.claimed;
+  const tracker = { name: 'github', queue: { ready: () => [], finished } };
+  const planned = () => JSON.parse(fs.readFileSync(path.join(s.d, '.playbook', 'publish.json'), 'utf8')).queue;
+  const publishRun = (fails) => { for (const q of planned()) if (q.finish) { if (fails) throw new Error('gh: offline'); issue.claimed = false; issue.open = false; } };
+  // Run 1 plans the finish; publish fails.
+  await runWith(s, tracker, '--no-publish');
+  assert.deepStrictEqual(planned(), [{ finish: '12' }]);
+  assert.strictEqual(s.st().features.x.source.released, false, 'not stamped before the tracker shows it');
+  assert.throws(() => publishRun(true), /offline/);
+  // Run 2 plans it again; publish succeeds.
+  await runWith(s, tracker, '--no-publish');
+  assert.deepStrictEqual(planned(), [{ finish: '12' }]);
+  publishRun(false);
+  // Run 3 reads it done, stamps it and plans nothing.
+  const r = await runWith(s, tracker, '--no-publish');
+  assert.deepStrictEqual(planned(), []);
+  assert.ok(Date.parse(s.st().features.x.source.released), r.out);
+  assert.match(r.out, /queue 12: released; feature x is done/);
 }));
 
 test('a queue item goes to the tracker adapter, and a question is posted there', () => withSetup(async (s) => {
