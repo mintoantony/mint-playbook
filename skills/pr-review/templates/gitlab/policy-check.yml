@@ -1,0 +1,25 @@
+# The project's policy scripts on every merge request (the GitLab version of policy-check.yml).
+# Make it required: Settings > Merge requests > "Pipelines must succeed".
+# The job uses no secret, only CI_JOB_TOKEN (read-only by default). Forks: never run a
+# parent-project pipeline for an untrusted fork MR. It runs the fork's own .gitlab-ci.yml, and
+# every job in it can read the project's unprotected variables, ANTHROPIC_API_KEY included.
+policy-check:
+  stage: test
+  image: node:22 # any image with bash; Edit to the one your policy scripts need
+  timeout: 15m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    GIT_DEPTH: 0
+  # Edit: run the project's policy scripts (each must exit non-zero on a violation).
+  script:
+    - |
+      set -e
+      found=0
+      for f in .claude/skills/*/check.sh scripts/policy/*.sh; do
+        [ -f "$f" ] || continue
+        found=1
+        echo "== $f"
+        bash "$f"
+      done
+      if [ "$found" = 0 ]; then echo "No policy scripts found; add them under scripts/policy/."; fi

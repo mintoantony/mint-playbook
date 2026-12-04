@@ -1,0 +1,28 @@
+# Evals (the GitLab version of evals.yml): on merge requests and branch pushes that touch
+# CLAUDE.md, .claude/ or evals/, and on a pipeline schedule (CI/CD > Schedules, e.g. nightly).
+# Variables (Settings > CI/CD > Variables):
+# - ANTHROPIC_API_KEY: masked. Merge request pipelines run on unprotected branches, so a
+#   protected variable is not given to them; leave it unprotected if evals must run on MRs.
+# Merge requests from forks never get it: the MR rule runs only for MRs from this project.
+evals:
+  stage: test
+  image: node:22
+  timeout: 60m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
+      changes:
+        - CLAUDE.md
+        - .claude/**/*
+        - evals/**/*
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH
+      changes:
+        - CLAUDE.md
+        - .claude/**/*
+        - evals/**/*
+  variables:
+    GIT_DEPTH: 0 # each eval checks out its `from` commit in a worktree
+  before_script:
+    - npm i -g @anthropic-ai/claude-code
+  script:
+    - node evals/run-evals.js

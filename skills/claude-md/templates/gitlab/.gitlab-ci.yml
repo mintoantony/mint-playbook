@@ -1,0 +1,23 @@
+# mint-playbook GitLab CI. Each job lives in its own file under .gitlab/ci/; this file only
+# includes them. Keep the include lines for the files you installed and delete the others (an
+# include of a missing file fails the whole pipeline). If the project already has a
+# .gitlab-ci.yml, add the stages and include lines to it instead.
+# This file and .gitlab/ci/** are control paths: a change to them is reviewed by a person.
+
+# Merge request pipelines for MRs, branch pipelines otherwise, never both for one push.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+stages:
+  - test
+  - review
+
+include:
+  - local: .gitlab/ci/tests.yml
+  - local: .gitlab/ci/policy-check.yml
+  - local: .gitlab/ci/claude-review.yml
+  - local: .gitlab/ci/evals.yml
