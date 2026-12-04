@@ -181,6 +181,90 @@ test('a queue error ends the run like an empty queue, and a feature that cannot 
   assert.strictEqual(s.st().features['issue-5'].source, undefined);
 }));
 
+// #48: the rarer failure paths of starting a feature, the epic link, and releasing a finished item.
+const parkX = (s) => {
+  const st = s.st();
+  st.features.x.parked = { reason: 'test', at: 'now' };
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+};
+const runWith = async (s, tracker, ...flags) => {
+  let out = '';
+  const rc = await main(['node', 'playbook', 'run', '--once', ...flags], { ...s.ctx, tracker, stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} } });
+  return { rc, out };
+};
+
+test('a feature from a GitHub issue has that issue as its epic: sync makes no second one, and the PR closes it once', () => withSetup(async (s) => {
+  parkX(s);
+  const url = 'https://github.com/o/r/issues/12';
+  const tracker = { name: 'github', queue: { ready: () => [{ key: '12', title: 'Export', body: '', url, kind: 'maintenance', tier: 'L0' }], claim: () => true, ask: () => {} } };
+  const r = await runWith(s, tracker);
+  assert.match(r.out, /started feature issue-12/, r.out);
+  const tr = require('../lib/tracker');
+  const map = tr.readMap(s.d);
+  assert.deepStrictEqual(map.features['issue-12'].items.epic, { key: '12', url });
+  assert.ok(!tr.plan(s.d, 'issue-12', s.st().features['issue-12'], map).some((w) => w.ref === 'epic'), 'sync plans no epic');
+  assert.deepStrictEqual(require('../lib/github-pr').closes(s.d, 'issue-12', s.st().features['issue-12']), ['Closes #12']);
+}));
+
+test('a disk error after feature new parks the feature and puts the item to a person', () => withSetup(async (s) => {
+  parkX(s);
+  // request.md cannot be written: a directory is in its place.
+  fs.mkdirSync(path.join(s.d, 'docs', 'playbook', 'issue-13', 'request.md'), { recursive: true });
+  const asked = [];
+  const tracker = { name: 'github', queue: { ready: () => [{ key: '13', title: 'T', body: '', url: 'u', kind: 'maintenance', tier: 'L0' }], claim: () => true, ask: (k, q) => asked.push([k, q]) } };
+  const r = await runWith(s, tracker);
+  assert.strictEqual(r.rc, 0);
+  assert.strictEqual(asked.length, 1, r.out);
+  assert.deepStrictEqual([asked[0][0], /could not start feature issue-13: .*request\.md/.test(asked[0][1])], ['13', true], asked[0][1]);
+  assert.match(s.st().features['issue-13'].parked.reason, /could not start feature issue-13/);
+  assert.match(r.out, /queue 13: needs a person/);
+}));
+
+test('a failed risk propose parks the new feature and puts the item to a person', () => withSetup(async (s) => {
+  parkX(s);
+  const ledger = path.join(s.d, '.playbook', 'evidence', 'issue-14.jsonl');
+  const item = { key: '14', title: 'T', url: 'u', kind: 'maintenance', tier: 'L0' };
+  // Read only after feature new (writing request.md): the ledger becomes a directory, so propose cannot record the tier.
+  Object.defineProperty(item, 'body', { get: () => { if (fs.existsSync(ledger) && fs.statSync(ledger).isFile()) { fs.rmSync(ledger); fs.mkdirSync(ledger); } return ''; } });
+  const asked = [];
+  const tracker = { name: 'github', queue: { ready: () => [item], claim: () => true, ask: (k, q) => asked.push(q) } };
+  const r = await runWith(s, tracker);
+  assert.strictEqual(r.rc, 0);
+  assert.match(asked[0] || '', /could not start feature issue-14/, r.out);
+  const f = s.st().features['issue-14'];
+  assert.match(f.parked.reason, /could not start feature issue-14/, 'parked, so it never runs unclassified');
+}));
+
+test('the run releases a finished item once, through the tracker or, with --no-publish, in the plan', () => withSetup(async (s) => {
+  parkX(s);
+  const due = () => {
+    const st = s.st();
+    st.features.x.source = { queue: '12', url: 'https://github.com/o/r/issues/12', released: false };
+    st.features.x.pr = { state: 'merged' };
+    fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+  };
+  due();
+  const finished = [];
+  const tracker = { name: 'github', queue: { ready: () => [], claim: () => true, ask: () => {}, finish: (k) => finished.push(k) } };
+  let r = await runWith(s, tracker);
+  assert.deepStrictEqual(finished, ['12'], r.out);
+  assert.match(r.out, /queue 12: released; feature x is done/);
+  assert.ok(Date.parse(s.st().features.x.source.released));
+  await runWith(s, tracker);
+  assert.deepStrictEqual(finished, ['12'], 'released once');
+  // A failed release is tried again by the next run.
+  due();
+  const flaky = { name: 'github', queue: { ready: () => [], finish: () => { throw new Error('gh: offline'); } } };
+  r = await runWith(s, flaky);
+  assert.match(r.out, /queue 12: not released \(gh: offline\); trying again next run/);
+  assert.strictEqual(s.st().features.x.source.released, false);
+  // In Actions the runner job writes nothing: publish releases it.
+  r = await runWith(s, tracker, '--no-publish');
+  assert.deepStrictEqual(finished, ['12']);
+  const plan = JSON.parse(fs.readFileSync(path.join(s.d, '.playbook', 'publish.json'), 'utf8'));
+  assert.deepStrictEqual(plan.queue, [{ finish: '12' }]);
+}));
+
 test('a queue item goes to the tracker adapter, and a question is posted there', () => withSetup(async (s) => {
   const st = s.st();
   st.features.x.parked = { reason: 'test', at: 'now' };

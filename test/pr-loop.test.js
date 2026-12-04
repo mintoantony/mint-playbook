@@ -336,6 +336,50 @@ test('a merged PR marks the feature done, also when it was parked; a closed one 
   blocked({}, { view: { number: null } }, /No pull request for playbook\/x/);
 });
 
+test('a merged feature from a queue item has its release due: merged by policy, by a person, or marked done', () => {
+  const src = (d) => state.update(d, (st) => { st.features.x.source = { queue: '12', url: 'https://github.com/o/r/issues/12' }; });
+  let s = setup();
+  try {
+    src(s.d);
+    assert.strictEqual(runStep(s, stubGh(s.sha)).res, 'merge');
+    assert.strictEqual(s.feat().source.released, false);
+  } finally { s.done(); }
+  s = setup();
+  try {
+    src(s.d);
+    assert.strictEqual(runStep(s, stubGh(s.sha, { view: { state: 'MERGED' } })).res, 'merged');
+    assert.strictEqual(s.feat().source.released, false);
+  } finally { s.done(); }
+  s = setup();
+  try {
+    src(s.d);
+    park(s.d, 'x', { action: 'pr-loop', gate: null }, 'merged elsewhere');
+    const out = [];
+    assert.strictEqual(main(['node', 'playbook', 'resume', '--feature', 'x', '--done', 'merged', 'by', 'hand'], { cwd: s.d, stdout: { write: (x) => out.push(x) }, stderr: { write: () => {} } }), 0);
+    assert.match(out.join(''), /next run releases its queue item/);
+    assert.strictEqual(s.feat().source.released, false);
+  } finally { s.done(); }
+  // A feature with no queue item has nothing to release.
+  s = setup();
+  try {
+    runStep(s, stubGh(s.sha));
+    assert.strictEqual(s.feat().source, undefined);
+  } finally { s.done(); }
+});
+
+test('publish releases the planned finished items through the tracker', () => {
+  const s = setup();
+  const o = withRemote(s);
+  try {
+    const seen = [];
+    const tracker = { name: 'github', queue: { finish: (k) => seen.push(k) } };
+    const r = publish(s, stubGh(s.sha), { queue: [{ finish: '12' }] }, { tracker });
+    assert.strictEqual(r.rc, 0, r.out);
+    assert.deepStrictEqual(seen, ['12']);
+    assert.match(r.out, /queue 12: released; its feature is done/);
+  } finally { o.done(); s.done(); }
+});
+
 test('gh missing: the step waits, parks nothing and merges nothing', () => {
   const s = setup();
   try {

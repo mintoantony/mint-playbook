@@ -61,18 +61,21 @@ test('local queue: runners racing in separate processes never take the same item
 });
 
 // A fake gh over one shared issue. staleLabels: the label check before a claim sees no labels,
-// as when two runners read the issue at the same moment.
-function fakeGh(shared, staleLabels) {
+// as when two runners read the issue at the same moment. login: the runner's gh login; a comment
+// is a string posted by it, or { body, login, assoc } from someone else.
+function fakeGh(shared, staleLabels, login = 'me') {
   return (args, input) => {
     const [a, b] = args;
     if (a === 'label') return '';
+    if (a === 'api' && b === 'user') return `${login}\n`;
     if (a === 'issue' && b === 'list') return JSON.stringify(shared.labels.includes('in-progress') ? [] : [{ number: 7, title: 'T', body: 'B', url: 'u', labels: shared.labels.map((name) => ({ name })) }]);
     if (a === 'issue' && b === 'view') {
       const fields = args[args.indexOf('--json') + 1];
-      if (fields === 'comments') return JSON.stringify({ comments: shared.comments.map((body) => ({ body })) });
-      return JSON.stringify({ state: 'OPEN', labels: (staleLabels ? [] : shared.labels).map((name) => ({ name })) });
+      if (fields === 'comments') return JSON.stringify({ comments: shared.comments.map((c) => (typeof c === 'string' ? { body: c, author: { login: 'me' }, authorAssociation: 'NONE' } : { body: c.body, author: { login: c.login }, authorAssociation: c.assoc || 'NONE' })) });
+      return JSON.stringify({ state: shared.state || 'OPEN', labels: (staleLabels ? [] : shared.labels).map((name) => ({ name })) });
     }
-    if (a === 'issue' && b === 'comment') { shared.comments.push(input); return ''; }
+    if (a === 'issue' && b === 'close') { shared.state = 'CLOSED'; return ''; }
+    if (a === 'issue' && b === 'comment') { shared.comments.push(login === 'me' ? input : { body: input, login }); return ''; }
     if (a === 'issue' && b === 'edit') {
       for (let i = 0; i < args.length; i++) {
         if (args[i] === '--add-label' && !shared.labels.includes(args[i + 1])) shared.labels.push(args[i + 1]);
@@ -137,6 +140,61 @@ test('github queue: a claim whose label edit fails withdraws its marker', () => 
   assert.match(shared.comments[1], /playbook-release/);
   const B = github({}, { exec: fakeGh(shared, false) }).queue;
   assert.strictEqual(B.claim('7', 'runB'), true, 'the withdrawn claim does not hold the item');
+});
+
+test('github queue: markers from a stranger are ignored; a collaborator\'s plain release frees the item', () => {
+  const stranger = (body) => ({ body, login: 'mallory', assoc: 'NONE' });
+  // A forged claim before ours does not hold the item.
+  let shared = { labels: ['agent-ready'], comments: [stranger('<!-- playbook-claim:evil -->')] };
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runA'), true);
+  // A forged release after A's claim does not let B win too.
+  shared = { labels: ['agent-ready'], comments: [] };
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runA'), true);
+  shared.comments.push(stranger('<!-- playbook-release -->'));
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runB'), false);
+  // A person with write access releases it: the next claim wins.
+  shared.comments.push({ body: 'Free it.\n<!-- playbook-release -->', login: 'alice', assoc: 'COLLABORATOR' });
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runC'), true);
+});
+
+test('github queue: another runner\'s claim counts when its login is trusted; the own login matches with or without [bot]', () => {
+  // A claim posted by the Actions bot (GraphQL gives its login without [bot]) holds against a local runner.
+  let shared = { labels: ['agent-ready'], comments: [{ body: '<!-- playbook-claim:ci -->', login: 'github-actions', assoc: 'NONE' }] };
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runA'), false);
+  // ...and so does one from a collaborator's runner.
+  shared = { labels: ['agent-ready'], comments: [{ body: '<!-- playbook-claim:bob -->', login: 'bob', assoc: 'COLLABORATOR' }] };
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runA'), false);
+  // An app token: /user is refused, the GraphQL viewer gives playbook-app[bot], its comments show playbook-app.
+  shared = { labels: ['agent-ready'], comments: [] };
+  const base = fakeGh(shared, true, 'playbook-app');
+  const app = (args, input) => {
+    if (args[0] === 'api' && args[1] === 'user') throw new Error('gh api: HTTP 403 Resource not accessible by integration');
+    if (args[0] === 'api' && args[1] === 'graphql') return 'playbook-app[bot]\n';
+    return base(args, input);
+  };
+  assert.strictEqual(github({}, { exec: app }).queue.claim('7', 'runA'), true);
+});
+
+test('github queue: a runner that cannot read its own login posts no claim', () => {
+  const shared = { labels: ['agent-ready'], comments: [] };
+  const base = fakeGh(shared, false);
+  const blind = (args, input) => { if (args[0] === 'api') throw new Error('gh api: HTTP 403'); return base(args, input); };
+  assert.throws(() => github({}, { exec: blind }).queue.claim('7', 'runA'), /HTTP 403/);
+  assert.deepStrictEqual([shared.comments, shared.labels], [[], ['agent-ready']]);
+});
+
+test('github queue finish: releases the claim and closes the issue; again, it changes nothing', () => {
+  const shared = { labels: ['agent-ready'], comments: [] };
+  const calls = [];
+  const base = fakeGh(shared, false);
+  const A = github({}, { exec: (args, input) => { calls.push(args.slice(0, 2).join(' ')); return base(args, input); } }).queue;
+  assert.strictEqual(A.claim('7', 'runA'), true);
+  A.finish('7');
+  assert.deepStrictEqual([shared.labels, shared.state], [['agent-ready'], 'CLOSED']);
+  assert.match(shared.comments[1], /<!-- playbook-release -->/);
+  const n = calls.length;
+  A.finish('7');
+  assert.deepStrictEqual(calls.slice(n), ['issue view'], 'already released and closed: only a read');
 });
 
 test('preset kind, tier and human: lines under a queue.md heading, or markers in an issue body', () => {
