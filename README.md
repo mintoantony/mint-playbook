@@ -498,8 +498,9 @@ write state itself.
     winner keeps it. A plain `[playbook-release]` (a question, or a person) frees every claim.
   - Locally, a claim is a file created in `.playbook/queue/`, which only one runner can create.
   - **Whose markers count.** On GitHub, a claim or release marker counts only when its author is
-    the runner's own gh login (`gh api user`, or the GraphQL viewer for an app or Actions token),
-    the owner, a member or a collaborator, or the `github-actions` bot: the same rule as the preset
+    the runner's own gh login (`gh api user`, or the GraphQL viewer for an app or Actions token)
+    with the same account type, so a person whose login equals an app's slug (`my-app` against
+    `my-app[bot]`) is not the runner; the owner, a member or a collaborator, or the `github-actions` bot: the same rule as the preset
     marker. On JIRA, it counts only from the runner's own account (`GET /myself`) or an account in
     `tracker.trustedFilers`. Anyone else's marker is ignored, so a stranger cannot block an item
     with a fake claim or free a claim with a fake release. Runners signed in as different people
@@ -511,8 +512,10 @@ write state itself.
 - **Finished items.** When the PR loop sees the feature's PR merged, or a person ends it with
   `resume --done`, the next run releases the item's claim. On GitHub it removes `in-progress`
   and closes the issue if the PR's `Closes #n` has not; on JIRA it posts `[playbook-release]`,
-  drops `in-progress` and moves the issue to `done`. With `--no-publish` the release goes into
-  the plan, and `publish` makes it. A release that fails is tried again by the next run.
+  drops `in-progress` and moves the issue to `done`. A release that fails is tried again by the
+  next run, and one that already happened changes nothing. With `--no-publish` the release goes
+  into the plan and `publish` makes it; every run plans it again until a read of the tracker shows
+  the item released (no `in-progress`, and the issue closed or Done), so a failed `publish` is retried.
 - **A failure after the feature is created** (writing `request.md`, the state, or `risk propose`)
   parks the feature and puts the item to a person, which releases the claim; `queue start` parks
   it and withdraws its claim.
@@ -814,6 +817,11 @@ behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62), Line
     the description and the `tracker.acceptanceField` text to `docs/playbook/issue-proj-123/request.md`
     as the idea, and records the issue as the feature's source. If the feature cannot start, the
     claim is released.
+  - **The source issue is the feature's Epic**, whatever its type. When the feature starts from a
+    Bug or a Task, `tracker sync` still creates the requirement Stories under it, which a
+    company-managed project may refuse; the refused creates are recorded in `tracker pending`.
+    Gate events (requests, approvals, the release) are also commented on that issue and
+    transition it, so the person who filed it sees the feature's progress there.
   - **Work queue.** The runner's queue is the issues of `tracker.queueJql`, by default
     `project = "<tracker.project>" AND labels = "agent-ready" AND statusCategory != Done ORDER BY
     created ASC` (the first 100). Issues labelled `in-progress` or `needs-human` are skipped. An

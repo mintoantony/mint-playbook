@@ -62,20 +62,20 @@ test('local queue: runners racing in separate processes never take the same item
 
 // A fake gh over one shared issue. staleLabels: the label check before a claim sees no labels,
 // as when two runners read the issue at the same moment. login: the runner's gh login; a comment
-// is a string posted by it, or { body, login, assoc } from someone else.
-function fakeGh(shared, staleLabels, login = 'me') {
+// is a string posted by it, or { body, login, assoc, bot } from someone else. bot: the runner's
+// token is an app's, so its comments show login[bot] with type Bot (the REST API's view).
+function fakeGh(shared, staleLabels, login = 'me', bot = false) {
   return (args, input) => {
     const [a, b] = args;
     if (a === 'label') return '';
-    if (a === 'api' && b === 'user') return `${login}\n`;
-    if (a === 'issue' && b === 'list') return JSON.stringify(shared.labels.includes('in-progress') ? [] : [{ number: 7, title: 'T', body: 'B', url: 'u', labels: shared.labels.map((name) => ({ name })) }]);
-    if (a === 'issue' && b === 'view') {
-      const fields = args[args.indexOf('--json') + 1];
-      if (fields === 'comments') return JSON.stringify({ comments: shared.comments.map((c) => (typeof c === 'string' ? { body: c, author: { login: 'me' }, authorAssociation: 'NONE' } : { body: c.body, author: { login: c.login }, authorAssociation: c.assoc || 'NONE' })) });
-      return JSON.stringify({ state: shared.state || 'OPEN', labels: (staleLabels ? [] : shared.labels).map((name) => ({ name })) });
+    if (a === 'api' && b === 'user') return `${login} ${bot ? 'Bot' : 'User'}\n`;
+    if (a === 'api' && /\/issues\/7\/comments$/.test(b)) {
+      return shared.comments.map((c) => JSON.stringify(typeof c === 'string' ? { body: c, login: 'me', bot: false, assoc: 'NONE' } : { body: c.body, login: c.login, bot: !!c.bot, assoc: c.assoc || 'NONE' })).join('\n');
     }
+    if (a === 'issue' && b === 'list') return JSON.stringify(shared.labels.includes('in-progress') ? [] : [{ number: 7, title: 'T', body: 'B', url: 'u', labels: shared.labels.map((name) => ({ name })) }]);
+    if (a === 'issue' && b === 'view') return JSON.stringify({ state: shared.state || 'OPEN', labels: (staleLabels ? [] : shared.labels).map((name) => ({ name })) });
     if (a === 'issue' && b === 'close') { shared.state = 'CLOSED'; return ''; }
-    if (a === 'issue' && b === 'comment') { shared.comments.push(login === 'me' ? input : { body: input, login }); return ''; }
+    if (a === 'issue' && b === 'comment') { shared.comments.push(login === 'me' ? input : { body: input, login: bot ? `${login}[bot]` : login, bot }); return ''; }
     if (a === 'issue' && b === 'edit') {
       for (let i = 0; i < args.length; i++) {
         if (args[i] === '--add-label' && !shared.labels.includes(args[i + 1])) shared.labels.push(args[i + 1]);
@@ -158,21 +158,51 @@ test('github queue: markers from a stranger are ignored; a collaborator\'s plain
 });
 
 test('github queue: another runner\'s claim counts when its login is trusted; the own login matches with or without [bot]', () => {
-  // A claim posted by the Actions bot (GraphQL gives its login without [bot]) holds against a local runner.
-  let shared = { labels: ['agent-ready'], comments: [{ body: '<!-- playbook-claim:ci -->', login: 'github-actions', assoc: 'NONE' }] };
+  // A claim posted by the Actions bot holds against a local runner.
+  let shared = { labels: ['agent-ready'], comments: [{ body: '<!-- playbook-claim:ci -->', login: 'github-actions[bot]', bot: true, assoc: 'NONE' }] };
   assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runA'), false);
   // ...and so does one from a collaborator's runner.
   shared = { labels: ['agent-ready'], comments: [{ body: '<!-- playbook-claim:bob -->', login: 'bob', assoc: 'COLLABORATOR' }] };
   assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runA'), false);
-  // An app token: /user is refused, the GraphQL viewer gives playbook-app[bot], its comments show playbook-app.
+  // An app token: /user is refused, the GraphQL viewer gives playbook-app (Bot), its comments show playbook-app[bot].
   shared = { labels: ['agent-ready'], comments: [] };
-  const base = fakeGh(shared, true, 'playbook-app');
+  const base = fakeGh(shared, true, 'playbook-app', true);
   const app = (args, input) => {
     if (args[0] === 'api' && args[1] === 'user') throw new Error('gh api: HTTP 403 Resource not accessible by integration');
-    if (args[0] === 'api' && args[1] === 'graphql') return 'playbook-app[bot]\n';
+    if (args[0] === 'api' && args[1] === 'graphql') return 'playbook-app Bot\n';
     return base(args, input);
   };
   assert.strictEqual(github({}, { exec: app }).queue.claim('7', 'runA'), true);
+});
+
+test('github queue: a person whose login equals the app\'s slug is not the runner (#73)', () => {
+  const app = (shared) => {
+    const base = fakeGh(shared, true, 'my-app', true);
+    return (args, input) => {
+      if (args[0] === 'api' && args[1] === 'user') throw new Error('gh api: HTTP 403');
+      if (args[0] === 'api' && args[1] === 'graphql') return 'my-app[bot]\n';
+      return base(args, input);
+    };
+  };
+  // A human my-app posts a claim before the bot my-app[bot]: it does not hold the item.
+  let shared = { labels: ['agent-ready'], comments: [{ body: '<!-- playbook-claim:evil -->', login: 'my-app', bot: false, assoc: 'NONE' }] };
+  assert.strictEqual(github({}, { exec: app(shared) }).queue.claim('7', 'runA'), true);
+  // ...nor does the human's release free the bot's claim for another runner.
+  shared.comments.push({ body: '<!-- playbook-release -->', login: 'my-app', bot: false, assoc: 'NONE' });
+  assert.strictEqual(github({}, { exec: app(shared) }).queue.claim('7', 'runB'), false);
+  // The other way round: a person signed in as my-app does not count a bot my-app[bot]'s claim as its own.
+  shared = { labels: ['agent-ready'], comments: [{ body: '<!-- playbook-claim:evil -->', login: 'my-app[bot]', bot: true, assoc: 'NONE' }] };
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true, 'my-app') }).queue.claim('7', 'runA'), true);
+});
+
+test('github queue finished: true only once the claim is released and the issue closed', () => {
+  const shared = { labels: ['agent-ready', 'in-progress'], comments: [] };
+  const A = github({}, { exec: fakeGh(shared, false) }).queue;
+  assert.strictEqual(A.finished('7'), false);
+  shared.state = 'CLOSED';
+  assert.strictEqual(A.finished('7'), false, 'closed but still labelled in-progress');
+  shared.labels = ['agent-ready'];
+  assert.strictEqual(A.finished('7'), true);
 });
 
 test('github queue: a runner that cannot read its own login posts no claim', () => {

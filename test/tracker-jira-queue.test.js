@@ -259,6 +259,30 @@ test('jira queue finish: every claim is released and the issue moves to Done', (
   assert.deepStrictEqual([i.labels, i.status], [['agent-ready'], 'Done']);
   assert.match(i.comments[i.comments.length - 1].body, /\[playbook-release\]$/);
   assert.deepStrictEqual(a.ready(), [], 'a Done issue is not ready again');
+  // #73: publish may run it again; once released and Done it only reads.
+  assert.strictEqual(a.finished('PROJ-1'), true);
+  const n = j.writes().length;
+  a.finish('PROJ-1');
+  assert.strictEqual(j.writes().length, n, 'finished already: no comment, label or transition');
+});
+
+test('jira queue finished: false while the issue is not Done or still labelled in-progress', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A', labels: ['agent-ready', 'in-progress'], status: 'Done' }]);
+  const a = adapter(j).queue;
+  assert.strictEqual(a.finished('PROJ-1'), false);
+  j.issues[0].labels = ['agent-ready'];
+  j.issues[0].status = 'In Progress';
+  assert.strictEqual(a.finished('PROJ-1'), false);
+  // Released before, only the move to Done failed: finish moves it and posts no second release.
+  a.finish('PROJ-1');
+  assert.deepStrictEqual([j.issues[0].status, j.issues[0].comments.length], ['Done', 0]);
+  // A finish that finds it Done already only drops the claim; it moves nothing.
+  j.issues[0].labels = ['agent-ready', 'in-progress'];
+  j.issues[0].status = 'Done';
+  const n = j.writes().length;
+  a.finish('PROJ-1');
+  assert.deepStrictEqual(j.writes().slice(n).filter((c) => /transitions/.test(c.path)), []);
+  assert.strictEqual(a.finished('PROJ-1'), true);
 });
 
 test('jira queue in plan mode: reading the queue writes nothing to JIRA', () => {
