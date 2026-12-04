@@ -13,12 +13,12 @@ const { run, resume } = require('../lib/cli/run');
 const { tracker } = require('../lib/cli/tracker');
 const { queue } = require('../lib/cli/queue');
 const { deps } = require('../lib/cli/deps');
-const { sync } = require('../lib/cli/git');
+const { sync, release, worktrees } = require('../lib/cli/git');
 const relay = require('../lib/relay');
 const { policy } = require('../lib/cli/policy');
 const { pr } = require('../lib/cli/pr');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, pr };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, release, worktrees, pr };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t> [--bug]   status [--json]         next [--json]',
@@ -27,7 +27,7 @@ const USAGE = [
   '  approve-by-policy <gate>   record-verdict <gate> --file <report> [--sha <c>] [--reviewer <n>]   (runner only)',
   '  tasks validate | coverage [--json]   waves [--next] [--limit n] [--json]   progress   proof [--red]',
   '  task start|set|add|lock-tests|check|scope|message|merge|merged ...',
-  '  suite baseline|check   sync [--base <ref>]',
+  '  suite baseline|check   sync [--base <ref>]   release [--version <x.y.z>]   worktrees prune [--dry-run] [--force]',
   '  config set <key> <value>   config get [<key>]',
   '  stop [reason]   (kill switch for headless runners)',
   '  risk [show [--json] | compute | check | propose [<L0-L3>] [--kind <kind>]]',

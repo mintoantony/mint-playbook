@@ -481,3 +481,257 @@ test('the plugin never passes --no-verify (lines that forbid it aside)', () => {
   }
   assert.deepStrictEqual(hits, []);
 });
+
+test('hooks and signing are never skipped: lib, bin and hooks hold no --no-verify, commit -n, --no-gpg-sign or gpgsign=false', () => {
+  const root = path.join(__dirname, '..');
+  // Built from pieces so this file does not match itself.
+  const bad = [
+    new RegExp('--no-' + 'verify'),
+    new RegExp('--no-' + 'gpg-sign'),
+    new RegExp('gpg' + 'sign\\s*=\\s*false', 'i'),
+    new RegExp("'com" + "mit'[^\\n]*'-n'"),
+    new RegExp('git\\s+com' + 'mit\\s[^\\n]*\\s-n\\b'),
+  ];
+  const hits = [];
+  for (const dir of ['lib', 'bin', 'hooks']) {
+    for (const f of fs.readdirSync(path.join(root, dir), { recursive: true })) {
+      const file = path.join(root, dir, f);
+      if (!/\.(c?js|mjs|sh|json)$/.test(f) || !fs.statSync(file).isFile()) continue;
+      fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+        if (bad.some((re) => re.test(line))) hits.push(`${dir}/${f}:${i + 1}: ${line.trim()}`);
+      });
+    }
+  }
+  assert.deepStrictEqual(hits, []);
+});
+
+// ---- signing ----
+
+// A stand-in for gpg: signs (prints a signature and git's status line) or fails like a missing key.
+function fakeGpg(r, works) {
+  const file = path.join(r.g('rev-parse', '--absolute-git-dir'), works ? 'gpg-ok.sh' : 'gpg-fail.sh');
+  fs.writeFileSync(file, works
+    ? "#!/bin/sh\ncat >/dev/null\nprintf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 X\\n' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\n\\nZmFrZQ==\\n-----END PGP SIGNATURE-----\\n'\n"
+    : "#!/bin/sh\necho 'gpg: signing failed: No secret key' >&2\nexit 2\n");
+  fs.chmodSync(file, 0o755);
+  r.g('config', 'commit.gpgsign', 'true');
+  r.g('config', 'tag.gpgsign', 'true');
+  r.g('config', 'gpg.program', file.replace(/\\/g, '/'));
+}
+const signed = (r, rev = 'HEAD') => /^gpgsig /m.test(r.g('cat-file', 'commit', rev));
+
+test('commit.gpgsign: task merge and sync commits are signed as git signs by default', () => {
+  for (const strategy of ['merge', 'squash', 'rebase']) {
+    const r = feature({ mergeStrategy: strategy });
+    try {
+      taskBranch(r, 't1', 'b.txt', 'b\n', 'feat(f): T1 One');
+      r.g('checkout', '-q', 'main');
+      commit(r, 'c.txt', 'c\n', 'base moved');
+      r.g('checkout', '-q', r.branch);
+      fakeGpg(r, true);
+      ok(run(r.d, 'task', 'merge', 'T1', '--branch', 't1'));
+      assert.ok(signed(r), `${strategy}: task merge`);
+      ok(run(r.d, 'sync'));
+      assert.ok(signed(r), `${strategy}: sync`);
+    } finally { clean(r.d); }
+  }
+});
+
+test('commit.gpgsign: a signing failure is reported with git\'s error, never retried unsigned', () => {
+  for (const strategy of ['merge', 'squash', 'rebase']) {
+    const r = feature({ mergeStrategy: strategy });
+    try {
+      taskBranch(r, 't1', 'b.txt', 'b\n', 'feat(f): T1 One');
+      r.g('checkout', '-q', 'main');
+      commit(r, 'c.txt', 'c\n', 'base moved');
+      r.g('checkout', '-q', r.branch);
+      commit(r, 'own.txt', 'o\n', 'feature work'); // so sync makes a commit rather than a fast-forward
+      fakeGpg(r, false);
+      const pre = r.g('rev-parse', 'HEAD');
+      let c = run(r.d, 'task', 'merge', 'T1', '--branch', 't1');
+      assert.strictEqual(c.code, 1, strategy);
+      assert.match(c.err, /gpg failed to sign/, strategy);
+      assert.strictEqual(r.g('rev-parse', 'HEAD'), pre, strategy);
+      c = run(r.d, 'sync');
+      assert.strictEqual(c.code, 1, strategy);
+      assert.match(c.err, /gpg failed to sign/, strategy);
+      assert.strictEqual(r.g('rev-parse', 'HEAD'), pre, strategy);
+      assert.strictEqual(r.g('status', '--porcelain', '--untracked-files=no'), '', strategy);
+    } finally { clean(r.d); }
+  }
+});
+
+// ---- config: remotes, release ----
+
+test('config: remote and pushRemote default to origin and remote; releaseTag and changelog are booleans', () => {
+  const { d } = repo();
+  try {
+    assert.strictEqual(run(d, 'config', 'get', 'remote').out, 'origin\n');
+    assert.strictEqual(run(d, 'config', 'get', 'pushRemote').out, 'origin\n');
+    ok(run(d, 'config', 'set', 'remote', 'upstream'));
+    assert.strictEqual(run(d, 'config', 'get', 'pushRemote').out, 'upstream\n');
+    ok(run(d, 'config', 'set', 'pushRemote', 'fork'));
+    assert.strictEqual(run(d, 'config', 'get', 'remote').out, 'upstream\n');
+    assert.strictEqual(run(d, 'config', 'get', 'pushRemote').out, 'fork\n');
+    ok(run(d, 'config', 'set', 'pushRemote', 'null'));
+    assert.strictEqual(run(d, 'config', 'get', 'pushRemote').out, 'upstream\n');
+    for (const k of ['releaseTag', 'changelog']) {
+      ok(run(d, 'config', 'set', k, 'true'));
+      assert.strictEqual(run(d, 'config', 'get', k).out, 'true\n');
+      ok(run(d, 'config', 'set', k, 'false'));
+      assert.strictEqual(run(d, 'config', 'get', k).out, 'false\n');
+    }
+    for (const [k, v, re] of [['remote', '-x', /remote name/], ['pushRemote', 'a b', /remote name/], ['releaseTag', 'yes', /true or false/], ['changelog', '1', /true or false/]]) {
+      const c = run(d, 'config', 'set', k, v);
+      assert.strictEqual(c.code, 1, `${k}=${v}`);
+      assert.match(c.err, re);
+    }
+  } finally { clean(d); }
+});
+
+const NOTES = '# F\n\n## Summary\nRows are parsed.\n\n## Changes\n- Parse rows (R1)\n\n## Review\n0 important\n';
+
+// A feature with T1 merged, release notes committed and the release gate approved.
+function released(cfg = {}) {
+  const r = feature({ changelog: 'true', releaseTag: 'true', ...cfg });
+  taskBranch(r, 't1', 'b.txt', 'b\n', 'feat(f): T1 One');
+  ok(run(r.d, 'task', 'merge', 'T1', '--branch', 't1'));
+  commit(r, 'docs/playbook/f/release-notes.md', NOTES, 'docs(f): release notes');
+  const file = path.join(r.d, '.playbook', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  st.features.f.gates.release.status = 'approved';
+  fs.writeFileSync(file, JSON.stringify(st));
+  return r;
+}
+
+test('release: CHANGELOG entry from the merge commits and release notes, then tag v<version>; never pushed', () => {
+  const r = released();
+  const bare = r.d + '-remote';
+  try {
+    execFileSync('git', ['init', '-q', '--bare', bare]);
+    r.g('remote', 'add', 'origin', bare);
+    const c = run(r.d, 'release', '--version', '1.2.0');
+    assert.strictEqual(c.code, 0, c.err);
+    assert.match(c.out, /changelog: v1\.2\.0 added/);
+    assert.match(c.out, /tag: v1\.2\.0 at .*not pushed/);
+    const log = fs.readFileSync(path.join(r.d, 'CHANGELOG.md'), 'utf8');
+    assert.match(log, /^# Changelog\n\n## v1\.2\.0 - \d{4}-\d{2}-\d{2} - F\n\nRows are parsed\.\n\n### Changes\n\n- Parse rows \(R1\)\n\n### Commits\n\n- merge\(f\): T1 One \([0-9a-f]+\)\n$/);
+    assert.doesNotMatch(log, /release notes|Review/);
+    assert.strictEqual(r.g('log', '-1', '--format=%s'), 'docs(f): changelog for v1.2.0');
+    assert.strictEqual(r.g('rev-parse', 'v1.2.0^{commit}'), r.g('rev-parse', 'HEAD'));
+    assert.strictEqual(r.g('cat-file', '-t', 'v1.2.0'), 'tag');
+    assert.strictEqual(execFileSync('git', ['ls-remote', '--tags', bare]).toString().trim(), '');
+    // Run again: nothing new. The next release goes above the last one.
+    const again = run(r.d, 'release', '--version', '1.2.0');
+    assert.strictEqual(again.code, 0, again.err);
+    assert.match(again.out, /already has v1\.2\.0[\s\S]*already at/);
+    commit(r, 'c.txt', 'c\n', 'more');
+    ok(run(r.d, 'release', '--version', 'v1.3.0'));
+    const log2 = fs.readFileSync(path.join(r.d, 'CHANGELOG.md'), 'utf8');
+    assert.ok(log2.indexOf('## v1.3.0') < log2.indexOf('## v1.2.0'));
+    assert.strictEqual((log2.match(/^# Changelog/gm) || []).length, 1);
+  } finally { clean(r.d); clean(bare); }
+});
+
+test('release: version from package.json; refuses without the gate, a version, or with a taken tag', () => {
+  const r = released({ releaseTag: 'false' });
+  try {
+    let c = run(r.d, 'release');
+    assert.match(c.err, /no version: pass --version/);
+    assert.match(run(r.d, 'release', '--version', 'banana').err, /version must look like 1\.2\.3/);
+    commit(r, 'package.json', '{"version":"2.0.0"}\n', 'version');
+    ok(run(r.d, 'release'));
+    assert.match(fs.readFileSync(path.join(r.d, 'CHANGELOG.md'), 'utf8'), /## v2\.0\.0 /);
+    assert.strictEqual(r.g('tag', '--list'), ''); // releaseTag false: changelog only
+    ok(run(r.d, 'config', 'set', 'releaseTag', 'true'));
+    r.g('tag', 'v3.0.0', 'HEAD~1');
+    c = run(r.d, 'release', '--version', '3.0.0');
+    assert.strictEqual(c.code, 1);
+    assert.match(c.err, /tag v3\.0\.0 already exists/);
+    ok(run(r.d, 'config', 'set', 'releaseTag', 'false'));
+    ok(run(r.d, 'config', 'set', 'changelog', 'false'));
+    assert.match(run(r.d, 'release').out, /nothing to do/);
+    ok(run(r.d, 'config', 'set', 'changelog', 'true'));
+    const file = path.join(r.d, '.playbook', 'state.json');
+    const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+    st.features.f.gates.release.status = 'pending';
+    fs.writeFileSync(file, JSON.stringify(st));
+    assert.match(run(r.d, 'release', '--version', '4.0.0').err, /release gate is not approved/);
+  } finally { clean(r.d); }
+});
+
+test('release: a signing failure reports git\'s error and leaves no commit and no tag', () => {
+  const r = released();
+  try {
+    fakeGpg(r, false);
+    const pre = r.g('rev-parse', 'HEAD');
+    let c = run(r.d, 'release', '--version', '1.0.0');
+    assert.strictEqual(c.code, 1);
+    assert.match(c.err, /gpg failed to sign/);
+    assert.strictEqual(r.g('rev-parse', 'HEAD'), pre);
+    assert.ok(!fs.existsSync(path.join(r.d, 'CHANGELOG.md')));
+    ok(run(r.d, 'config', 'set', 'changelog', 'false'));
+    c = run(r.d, 'release', '--version', '1.0.0');
+    assert.strictEqual(c.code, 1);
+    assert.match(c.err, /creating tag v1\.0\.0 failed/);
+    assert.strictEqual(r.g('tag', '--list'), '');
+    fakeGpg(r, true);
+    ok(run(r.d, 'config', 'set', 'changelog', 'true'));
+    ok(run(r.d, 'release', '--version', '1.0.0'));
+    assert.ok(signed(r));
+    assert.match(r.g('cat-file', 'tag', 'v1.0.0'), /BEGIN PGP SIGNATURE/);
+  } finally { clean(r.d); }
+});
+
+// ---- worktrees prune ----
+
+test('worktrees prune: removes clean worktrees of done and failed tasks and stale entries; never a dirty one', () => {
+  const r = feature();
+  const wt = (n) => `${r.d}-wt${n}`;
+  try {
+    ok(run(r.d, 'tasks', 'validate'));
+    for (const n of [0, 1, 2, 3]) r.g('worktree', 'add', '-q', '-b', `w${n}`, wt(n), r.branch);
+    fs.writeFileSync(path.join(wt(1), 'scratch.txt'), 'untracked work\n'); // failed, but not clean
+    fs.rmSync(wt(3), { recursive: true, force: true }); // stale entry
+    const file = path.join(r.d, '.playbook', 'state.json');
+    const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+    Object.assign(st.features.f.tasks, {
+      T0: { status: 'done', attempts: 1, worktree: wt(0), branch: 'w0' },
+      T1: { status: 'failed', attempts: 1, worktree: wt(1), branch: 'w1' },
+      T2: { status: 'in-progress', attempts: 1, worktree: wt(2), branch: 'w2' },
+    });
+    fs.writeFileSync(file, JSON.stringify(st));
+    const listed = () => r.g('worktree', 'list', '--porcelain');
+
+    let c = run(r.d, 'worktrees', 'prune', '--dry-run');
+    assert.strictEqual(c.code, 0, c.err);
+    assert.match(c.out, /would remove f T0 \(done\)/);
+    assert.match(c.out, /skip f T1 \(failed\).*uncommitted changes/);
+    assert.match(c.out, /dry run, 0 removed, 1 skipped/);
+    assert.ok(fs.existsSync(wt(0)));
+    assert.match(listed(), /wt3/);
+
+    c = run(r.d, 'worktrees', 'prune', '--force');
+    assert.strictEqual(c.code, 0, c.err);
+    assert.match(c.out, /removed f T0/);
+    assert.match(c.out, /1 removed, 1 skipped/);
+    assert.ok(!fs.existsSync(wt(0)));
+    assert.ok(fs.existsSync(path.join(wt(1), 'scratch.txt')), 'a dirty worktree is never removed, even with --force');
+    assert.ok(fs.existsSync(wt(2)), 'an in-progress task keeps its worktree');
+    assert.doesNotMatch(listed(), /wt3|wt0/);
+    assert.ok(fs.existsSync(r.d));
+    assert.match(run(r.d, 'worktrees').err, /usage: worktrees prune/);
+  } finally {
+    for (const n of [0, 1, 2, 3]) {
+      try { r.g('worktree', 'remove', '--force', wt(n)); } catch { /* gone */ }
+      clean(wt(n));
+    }
+    clean(r.d);
+  }
+});
+
+test('the headless relay refuses release and worktrees', () => {
+  const relay = require('../lib/relay');
+  assert.match(relay.refusal(['release']), /shell command/);
+  assert.match(relay.refusal(['worktrees', 'prune']), /shell command/);
+});

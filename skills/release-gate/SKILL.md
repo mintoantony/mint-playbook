@@ -44,6 +44,12 @@ The file doubles as the pull request body, so write it for a reviewer who has no
 
 Tell the user the notes are at `docs/playbook/<slug>/release-notes.md` and that they approve with `/mint-playbook:approve release` or send it back with `/mint-playbook:reject release "<reason>"`. You do not run approve or reject. Say that after approval you can push the branch and open the pull request: run `/mint-playbook:release` again.
 
+## Remotes, fork, tag and changelog (applies to section 3)
+
+- Run `playbook.js config get remote` and `playbook.js config get pushRemote` (they print `origin` when unset). In section 3, `origin` means `<pushRemote>`: check it with `git remote get-url <pushRemote>`, push the branch to `<pushRemote>` instead of `origin`, compare with `<pushRemote>/<branch>`.
+- When `<pushRemote>` differs from `<remote>` (a fork): find `<upstream>` with `gh repo view "$(git remote get-url <remote>)" --json nameWithOwner --jq .nameWithOwner` and `<fork owner>` with `gh repo view "$(git remote get-url <pushRemote>)" --json owner --jq .owner.login`. Add `--repo <upstream>` to `gh pr view`, and run `gh pr create --repo <upstream> --head <fork owner>:<branch>` (other flags as in section 3).
+- When `playbook.js config get changelog` or `config get releaseTag` prints `true`: on the user's yes, before `git push`, run `playbook.js release` (add `--version <x.y.z>` when the project has no `package.json` version; ask the user for it once, and it must match any `release/approved-changes.json` entry for this release). It commits the `CHANGELOG.md` entry and creates the tag `v<version>`. On a non-zero exit show its output and stop: a signing or hook failure is reported, never bypassed. The tag is not pushed; tell the user `git push <remote> v<version>` shares it.
+
 ## 3. After approval: push and open the PR
 
 Only when `playbook.js status --json` shows the `release` gate `approved`. Otherwise stop as in section 2.
