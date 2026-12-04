@@ -133,15 +133,16 @@ jobs:
         run: |
           tar -czf "$RUNNER_TEMP/work.tgz" .
           mkdir -p "$RUNNER_TEMP/handoff"
-          tar -czf "$RUNNER_TEMP/handoff/state.tgz" .playbook $(ls -d docs/playbook 2>/dev/null)
+          tar --format=gnu -czf "$RUNNER_TEMP/handoff/state.tgz" .playbook $(ls -d docs/playbook 2>/dev/null)
           git bundle create "$RUNNER_TEMP/handoff/branches.bundle" --branches
       - name: Save the runner state
-        if: always() && steps.run.outcome != 'skipped'
+        if: steps.run.outcome == 'success' # a failed or cancelled run does not replace the saved state
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/work.tgz
           key: playbook-runner-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
+        if: always() && steps.run.outcome != 'skipped'
         with:
           name: playbook-handoff
           path: ${{ runner.temp }}/handoff
@@ -166,12 +167,14 @@ jobs:
           persist-credentials: false
       # A fresh checkout: no git config or hook from the runner job is used with the write token.
       # Pushes and merges made with GITHUB_TOKEN start no workflows (CI would not run on the PR):
-      # set the PLAYBOOK_PUBLISH_TOKEN secret to a GitHub App or fine-grained token instead.
+      # set the PLAYBOOK_PUBLISH_TOKEN secret to a GitHub App or fine-grained token instead. Give
+      # it contents, pull requests, issues and commit statuses write, and NEVER the workflows
+      # permission: publish pushes agent-written branches with it (it also refuses control paths).
       - uses: actions/checkout@v4
         with:
           path: work
           fetch-depth: 0
-          token: ${{ secrets.PLAYBOOK_PUBLISH_TOKEN || github.token }}
+          persist-credentials: false # git gets the token from gh, in the Publish step only
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -184,8 +187,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PLAYBOOK_PUBLISH_TOKEN || github.token }}
         run: |
+          gh auth setup-git # git uses GH_TOKEN through gh; .git/config keeps no token
           git remote set-head origin --auto
           git checkout -q --detach
           git -c core.hooksPath=/nonexistent fetch -q "$RUNNER_TEMP/handoff/branches.bundle" '+refs/heads/*:refs/heads/*'
-          tar -xzf "$RUNNER_TEMP/handoff/state.tgz"
-          node "$GITHUB_WORKSPACE/plugin/bin/playbook.js" publish
+          # No tar: publish reads the archive itself and takes only plain files under
+          # .playbook/ and docs/playbook/; a link, an absolute path or ".." refuses it all.
+          node "$GITHUB_WORKSPACE/plugin/bin/playbook.js" publish --state "$RUNNER_TEMP/handoff/state.tgz"

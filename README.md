@@ -663,7 +663,10 @@ these:
   - cannot write `.playbook/`, the policy file, `release/approved-changes.json`,
     `docs/playbook/`, the project's Claude settings or a `protected` path, in the main checkout
     or the worktree;
-  - has no network, so a suite that needs the network fails there.
+  - has no network, so a suite that needs the network fails there;
+  - gets the runner's environment without its credentials: `ANTHROPIC_API_KEY`, `GH_TOKEN`,
+    `GITHUB_TOKEN` and every variable ending in `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or
+    `CREDENTIALS` are removed. A suite that needs one of them fails there.
 
   Without `srt`, a stage that runs the suite or a proof fails and parks.
 
@@ -889,16 +892,24 @@ repository. Each run takes one step: `run --once`.
   It writes what it would have done to `.playbook/publish.json`: the claims and questions, each
   status with the PR head it was checked at, and each merge the policy allows, with its sha.
 - `publish` (`needs: runner`) has `contents`, `pull-requests`, `issues` and `statuses` set to
-  `write`, and never installs or runs Claude. It starts from a fresh checkout, so no git config or
-  hook from the runner job runs with the write token. It takes the runner's `.playbook/`, its
-  `docs/playbook/` and its branches (a git bundle) from the job's artifact, then runs
-  `playbook.js publish`, which:
+  `write`, and never installs or runs Claude. It starts from a fresh checkout that keeps no token
+  in `.git/config` (git gets it through `gh auth setup-git`), so no git config or hook from the
+  runner job runs with the write token. It fetches the runner's branches from a git bundle in the
+  job's artifact, then runs `playbook.js publish --state <archive>`. publish reads the archive
+  itself (no `tar`): only plain files and directories under `.playbook/` and `docs/playbook/`
+  pass, and a link, an absolute path, a `..` part or any other path refuses the whole archive
+  before anything is written. Then it:
   - makes the queue claims and asks the questions, through the tracker. A claim another runner
     won in between is reported, and the job fails;
   - for each released feature the runner worked on, pushes its branch (never forced, hooks off),
     opens its PR when there is none (title and `pr body`), and posts the evidence anchor
-    (`evidence head`) as a PR comment when it pushed something or opened the PR. A PR that is
-    merged or closed is left alone, so a deleted branch is not pushed again;
+    (`evidence head`, checked to be `<count> sha256:<hash>`) as a PR comment when it pushed
+    something or opened the PR. A PR that is merged or closed is left alone, so a deleted branch
+    is not pushed again. It refuses, and parks the feature, when the branch's diff against the
+    remote default branch touches a control path (a workflow pushed with the write token could
+    take it) or adds text matching H4's secret patterns. Such a branch is pushed by a person. A
+    branch name that is the base, only digits or not a plain ref name is refused too;
+  - posts questions with `<!--`, `-->` and `@` mentions removed;
   - posts the planned `failure` statuses, which can only block. A planned `success` is never
     posted from the plan;
   - for each planned merge, checks that the feature branch is still at the planned sha, then runs
@@ -938,9 +949,12 @@ rebuilding from the tracker would lose work in progress. The limits:
 4. Recommended: add the secret `PLAYBOOK_PUBLISH_TOKEN`, a GitHub App token or fine-grained
    token with contents, pull requests, issues and commit statuses write. Pushes, PRs and merges
    made with `GITHUB_TOKEN` start no other workflow, so CI would not run on the runner's PRs and
-   the PR loop would never see green checks. `GITHUB_TOKEN` also cannot push a change under
-   `.github/workflows/`.
-5. Pin `PLUGIN_REF` in the workflow to a mint-playbook tag or commit.
+   the PR loop would never see green checks. **Never give it the `workflows` permission**:
+   publish pushes agent-written branches with it, and a workflow file pushed that way would run
+   with the repository's secrets. publish refuses control paths as well, but the token is the
+   boundary.
+5. Pin `PLUGIN_REF` in the workflow to a mint-playbook tag or commit SHA. The publish job runs
+   that plugin code with the write token, so `master` means trusting every future commit.
 6. Add any other config the project needs (`test`, `setup`, `protected`, ...) in the
    "Prepare the checkout" step, where the first run creates the state. It also sets
    `tracker github` and `tracker.assign false`: an Actions token cannot be an issue assignee,

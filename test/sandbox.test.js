@@ -27,6 +27,24 @@ test('the settings deny the always-deny set in the main checkout and the worktre
   assert.deepStrictEqual(s.network, { allowedDomains: [], deniedDomains: [] });
 });
 
+test('a sandboxed command gets no Anthropic key and no token from the runner', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-sbenv-'));
+  const fake = path.join(d, 'srt.js'); // a stand-in for srt: prints the env it was given
+  fs.writeFileSync(fake, 'process.stdout.write(JSON.stringify(Object.keys(process.env)));');
+  const keep = { ...process.env };
+  Object.assign(process.env, { ANTHROPIC_API_KEY: 'k', GH_TOKEN: 't', GITHUB_TOKEN: 't', NPM_TOKEN: 't', AWS_SECRET_ACCESS_KEY: 's', PLAYBOOK_KEEP_ME: '1' });
+  try {
+    const r = sandbox.run('true', d, { root: d, srt: [process.execPath, fake] });
+    const keys = JSON.parse(r.stdout);
+    for (const k of ['ANTHROPIC_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'NPM_TOKEN', 'AWS_SECRET_ACCESS_KEY']) assert.ok(!keys.includes(k), k);
+    assert.ok(keys.includes('PLAYBOOK_KEEP_ME') && keys.some((k) => /^path$/i.test(k)), 'the rest of the environment is kept');
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
+    Object.assign(process.env, keep);
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
 test('a missing srt says how to install it, and leaves no settings file', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-sbx-'));
   try {

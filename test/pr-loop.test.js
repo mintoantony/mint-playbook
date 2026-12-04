@@ -531,3 +531,128 @@ test('publish needs a plan, and a headless stage cannot run it', () => {
     assert.match(require('../lib/relay').refusal(['publish']), /not a headless agent/);
   } finally { s.done(); }
 });
+// ---- Review round 1: what publish refuses to push, and the state archive ----
+
+test('publish refuses to push a branch that changes a control path, and parks it', () => {
+  const s = setup({ files: ['src/a.js', '.github/workflows/steal.yml'] });
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    const gh = stubGh(s.sha, { noPr: true });
+    const r = publish(s, gh, { pr: [{ slug: 'x', sha: s.sha, merge: { number: 9 } }] });
+    assert.strictEqual(r.rc, 1);
+    assert.strictEqual(o.remoteHead(), null, 'not pushed');
+    assert.strictEqual(r.merges.length, 0);
+    assert.ok(!gh.calls.some((c) => c[1] === 'create'), 'no PR');
+    assert.match(s.feat().parked.reason, /publish did not push playbook\/x: it changes a control path \(\.github\/workflows\/steal\.yml is a control path\)/);
+  } finally { o.done(); s.done(); }
+});
+
+test('publish refuses to push a branch whose diff adds a secret', () => {
+  const s = setup();
+  const g = (...a) => execFileSync('git', a, { cwd: s.d, stdio: 'ignore' });
+  g('checkout', '-q', 'playbook/x');
+  fs.writeFileSync(path.join(s.d, 'src', 'b.js'), `const t = '${'gh' + 'p_'}${'a'.repeat(36)}';\n`);
+  g('add', '.');
+  g('commit', '-q', '-m', 'leak');
+  g('checkout', '-q', 'main');
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    const r = publish(s, stubGh(s.sha, { noPr: true }), {});
+    assert.strictEqual(r.rc, 1);
+    assert.strictEqual(o.remoteHead(), null, 'not pushed');
+    assert.match(s.feat().parked.reason, /looks like a secret/);
+  } finally { o.done(); s.done(); }
+});
+
+test('publish refuses a branch named like an option, made of digits, or the base; and a malformed anchor', () => {
+  for (const branch of ['-x', '123', 'main']) {
+    const s = setup();
+    const o = withRemote(s, { pushBranch: false });
+    try {
+      state.update(s.d, (st) => { st.features.x.branch = branch; });
+      const gh = stubGh(s.sha, { noPr: true });
+      const r = publish(s, gh, {});
+      assert.strictEqual(r.rc, 1, branch);
+      assert.match(r.out, /not pushed/, branch);
+      assert.deepStrictEqual(gh.calls, [], `${branch}: no gh call`);
+    } finally { o.done(); s.done(); }
+  }
+  const s = setup({ keepLedger: true });
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    state.update(s.d, (st) => { st.features.x.evidence.head = 'sha256:nothex `@someone`'; });
+    const gh = stubGh(s.sha, { noPr: true });
+    const r = publish(s, gh, {});
+    assert.strictEqual(r.rc, 1);
+    assert.match(r.out, /evidence anchor not posted/);
+    assert.ok(!gh.calls.some((c) => c[1] === 'comment'));
+  } finally { o.done(); s.done(); }
+});
+
+test('publish strips markers and @mentions from a question it posts', () => {
+  const s = setup();
+  const o = withRemote(s);
+  try {
+    const seen = [];
+    const tracker = { name: 'github', queue: { claim: () => true, ask: (k, q) => seen.push(q) } };
+    publish(s, stubGh(s.sha), { queue: [{ ask: '14', question: 'Ask @alice <!-- playbook-claim:x --> now' }] }, { tracker });
+    assert.deepStrictEqual(seen, ['Ask alice  playbook-claim:x  now']);
+  } finally { o.done(); s.done(); }
+});
+
+// A minimal tar.gz writer: entries { name, type ('0' file, '5' dir, '1' hard link, '2' symlink), data, link }.
+function tarGz(entries) {
+  const zlib = require('node:zlib');
+  const blocks = [];
+  for (const e of entries) {
+    const data = Buffer.from(e.data || '');
+    const h = Buffer.alloc(512);
+    h.write(e.name, 0, 100);
+    h.write('0000644\0', 100);
+    h.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124);
+    h.write('        ', 148);
+    h.write(e.type || '0', 156);
+    if (e.link) h.write(e.link, 157, 100);
+    h.write('ustar\0', 257);
+    h.write('00', 263);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(blocks));
+}
+
+test('publish --state unpacks only plain files under .playbook/ and docs/playbook/, or refuses it all', () => {
+  const s = setup();
+  const o = withRemote(s);
+  const file = path.join(`${s.d}-state.tgz`);
+  const plan = JSON.stringify({ at: 'now', queue: [], pr: [] });
+  const run = (entries) => {
+    fs.writeFileSync(file, tarGz(entries));
+    let out = '';
+    const rc = main(['node', 'playbook', 'publish', '--state', file], { cwd: s.d, gh: stubGh(s.sha), stdout: { write: (x) => { out += x; } }, stderr: { write: (x) => { out += x; } } });
+    return { rc, out };
+  };
+  try {
+    const long = `docs/playbook/x/${'l'.repeat(120)}.md`; // GNU tar: an 'L' entry carries the long name
+    const good = run([{ name: '.playbook/', type: '5' }, { name: '.playbook/publish.json', data: plan }, { name: 'docs/playbook/x/note.md', data: 'n' },
+      { name: '././@LongLink', type: 'L', data: `${long}\0` }, { name: long.slice(0, 99), data: 'long' }]);
+    assert.strictEqual(good.rc, 0, good.out);
+    assert.strictEqual(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'note.md'), 'utf8'), 'n');
+    assert.strictEqual(fs.readFileSync(path.join(s.d, ...long.split('/')), 'utf8'), 'long');
+    const marker = { name: '.playbook/marker', data: 'm' };
+    for (const [bad, why] of [
+      [{ name: '.playbook/link', type: '2', link: '/etc/passwd' }, /not a plain file or directory \(type 2\)/],
+      [{ name: '.playbook/hard', type: '1', link: 'README.md' }, /type 1/],
+      [{ name: '/etc/cron.d/x', data: 'x' }, /not a clean relative path/],
+      [{ name: '.playbook/../../x', data: 'x' }, /not a clean relative path/],
+      [{ name: '.git/hooks/pre-push', data: 'x' }, /outside \.playbook\/ and docs\/playbook\//],
+      [{ name: 'src/a.js', data: 'x' }, /outside/],
+    ]) {
+      const r = run([marker, bad]);
+      assert.strictEqual(r.rc, 1, bad.name);
+      assert.match(r.out, /state archive refused, nothing published/);
+      assert.match(r.out, why, bad.name);
+      assert.ok(!fs.existsSync(path.join(s.d, '.playbook', 'marker')), `${bad.name}: nothing written`);
+    }
+  } finally { fs.rmSync(file, { force: true }); o.done(); s.done(); }
+});

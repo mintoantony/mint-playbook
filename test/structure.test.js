@@ -565,7 +565,12 @@ test('playbook-runner.yml: the Claude job reads only, the publish job writes and
   assert.doesNotMatch(runner, /git push|gh pr (merge|create|comment)|statuses\//, 'the runner job pushes and posts nothing');
   // The publish job: the write token, the plan re-checked, no Claude at all.
   assert.deepEqual(perms(publish), ['contents: write', 'pull-requests: write', 'issues: write', 'statuses: write']);
-  assert.ok(publish.includes('needs: runner') && publish.includes('playbook.js" publish'));
+  assert.ok(publish.includes('needs: runner') && publish.includes('playbook.js" publish --state'));
+  // No token in .git/config, no tar extraction of what the runner job made, and no workflows permission.
+  assert.equal(publish.match(/persist-credentials: false/g).length, 2, 'both publish checkouts keep no token');
+  assert.doesNotMatch(publish, /tar -x/);
+  assert.match(publish, /NEVER the workflows\s+# permission/);
+  assert.match(runner, /Save the runner state\n\s+if: steps\.run\.outcome == 'success'/);
   assert.doesNotMatch(publish, /claude|anthropic/i, 'the publish job neither installs nor runs Claude');
   // Every action is pinned to a major version at least.
   for (const m of t.matchAll(/^\s*(?:- )?uses:\s*(\S+)/gm)) assert.match(m[1], /@v\d+|@[0-9a-f]{40}$/, m[1]);
