@@ -40,6 +40,10 @@ jobs:
           # Ubuntu 24.04's AppArmor limits unprivileged user namespaces, which bubblewrap needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
+          # Its bwrap profile also strips capabilities from nested namespaces, which srt's
+          # seccomp helper creates. CI runner only; this changes nothing in the plugin.
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; fi
+          ls /etc/apparmor.d | grep -i -E 'bwrap|unpriv' || true
           npm install -g @anthropic-ai/sandbox-runtime@0.0.83
           srt -c true
       - name: The real sandbox denies the always-deny set
