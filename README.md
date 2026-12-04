@@ -484,12 +484,18 @@ write state itself.
 **The work queue.** When no feature is in flight, the runner takes the next item from the queue:
 
 - **Where items come from.** With `tracker github`, the queue is the open issues labelled
-  `agent-ready`, oldest first. With no tracker, it is `docs/playbook/queue.md`, where each
+  `agent-ready`, oldest first. With `tracker jira`, it is the issues of a JQL search (see JIRA
+  under Issue trackers). With no tracker, it is `docs/playbook/queue.md`, where each
   `## <key>: <title>` heading is an item and the text under it is the item's description.
 - **Claiming.** Two runners never take the same item.
   - On GitHub, the runner adds itself as assignee, adds the `in-progress` label and posts a claim
     comment. It then reads the issue again; the first claim since the last release wins, and the
     other runner moves on.
+  - On JIRA, the same with a visible `[playbook-claim:<runner>]` comment (JIRA shows HTML
+    comments as text) and the `in-progress` label; the winner moves the issue to `inProgress`.
+    A loser, or a runner whose claim fails, posts `[playbook-release:<runner>]` at once, which
+    withdraws its own claim only. It drops the label only when no claim is left standing, so the
+    winner keeps it. A plain `[playbook-release]` (a question, or a person) frees every claim.
   - Locally, a claim is a file created in `.playbook/queue/`, which only one runner can create.
 - **Triage.** One `claude -p` session reads the item and answers with its kind (`feature`,
   `bugfix` or `maintenance`) and risk tier. The runner starts feature `issue-<n>` (or `q-<key>`)
@@ -507,6 +513,8 @@ write state itself.
   in the issue body: `<!-- playbook-item kind:maintenance tier:L1 human -->`. The runner honours a
   marker only when the issue's author is the owner, a member or a collaborator, or the
   `github-actions[bot]` of the bands workflow. Anyone else's marker is ignored, and triage runs.
+  On JIRA, the preset is the issue property `playbook-item` (`{"kind":"maintenance","tier":"L1"}`),
+  which `queue add` sets; see JIRA under Issue trackers for whose presets count.
   - Presets fail closed. If several lines or markers are given, `human` from any of them stays set,
     and the highest tier wins. Two different kinds, an unknown value, or a marker that does not
     close park the item.
@@ -519,7 +527,9 @@ write state itself.
     dropped.
 - **Filing items: `playbook.js queue add --title <t> --kind <kind> [--tier L0-L3] [--human]
   [--body-file <f>]`.** With no tracker it appends `## Q<n>: <title>` and the preset lines to
-  `queue.md`; with `tracker github` it opens an issue labelled `agent-ready` with the marker. An open
+  `queue.md`; with `tracker github` it opens an issue labelled `agent-ready` with the marker; with
+  `tracker jira` it opens a Bug (`tracker.queueType` to change the type) labelled `agent-ready`,
+  with the finding as its description and the preset as its `playbook-item` property. An open
   item with the same title is not filed twice: the command prints `already queued` and its key. It
   is for a person or a CI job. The relay refuses it from a stage, and the approval guard denies
   `queue add` and `deps --queue` to an agent's shell. An agent shows the user the command to type
@@ -547,10 +557,14 @@ write state itself.
   Lower audit severities are not filed. If `npm outdated` fails, the command fails. If `npm audit`
   fails, it says that vulnerabilities were not checked and exits 1. Run it from a person's shell
   or a scheduled job.
-- **Limits.** Only `tracker github` and the local file have a queue. A claim is not released when
+- **Limits.** Only `tracker github`, `tracker jira` and the local file have a queue. A claim is not released when
   its feature is done; the issue keeps `in-progress` until a person or the PR loop (L3-11) closes it.
   Locally, an item stays in `queue.md` until a person removes it, so `queue add` will not file the
-  same title again until then.
+  same title again until then. On GitHub and JIRA, claim and release markers are matched in
+  comments from any author, so anyone who can comment can block an item with a fake claim (or
+  release a claim with a fake release); a person then removes the comment. On JIRA, a runner that
+  cannot post its withdrawal leaves its marker standing; a person frees the item by commenting
+  `[playbook-release]` and removing `in-progress`.
 
 ### Bug fast lane
 
@@ -777,6 +791,28 @@ behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62), Line
   - Before each create, a JQL search finds an issue made earlier (by parent, or by summary for the
     Epic, then an exact summary match), so a lost answer never makes a duplicate. If JIRA is unreachable, calls go to
     `tracker pending` and the playbook carries on. Tokens never appear in messages.
+  - **Start from an issue.** `/mint-playbook:playbook PROJ-123` shows you `! node <plugin>/bin/playbook.js
+    queue start PROJ-123` to type (the approval guard denies `queue start` to an agent's shell,
+    since it claims a tracker issue). It claims the issue (as a runner would), starts feature `issue-proj-123` with the
+    issue's summary as its title and the key in its branch (`branchTemplate`'s `{key}`), writes
+    the description and the `tracker.acceptanceField` text to `docs/playbook/issue-proj-123/request.md`
+    as the idea, and records the issue as the feature's source. If the feature cannot start, the
+    claim is released.
+  - **Work queue.** The runner's queue is the issues of `tracker.queueJql`, by default
+    `project = "<tracker.project>" AND labels = "agent-ready" AND statusCategory != Done ORDER BY
+    created ASC` (the first 100). Issues labelled `in-progress` or `needs-human` are skipped. An
+    item's description is the issue's description plus its acceptance criteria. A question posts a
+    comment and swaps `in-progress` for `needs-human`; remove `needs-human` to put the item back.
+    With `run --no-publish`, claims and questions go to the publish plan like GitHub's.
+  - **Trusted presets.** A preset is read only from the `playbook-item` issue property, never from
+    the description, and its kind and tier count only when the issue's creator is listed in
+    `tracker.trustedFilers` (comma-separated Cloud account ids or Data Center user names, for
+    example the account of the CI job that runs `queue add`). Anyone who can create an issue can
+    set a property on it, so unset, kind and tier are ignored and triage runs. `human` is honoured
+    from anyone, since it only holds the item for a person. Properties have no author: anyone
+    with edit permission on the issue can change the preset on a trusted filer's issue.
+  - **Maintain loop.** `queue add` files a band finding as a Bug (`tracker.queueType`, for example
+    `Incident`) labelled `agent-ready`; the feature started from it records its key as `source`.
 - **GitLab** (`config set tracker gitlab` and `config set tracker.project group/project`, a path
   or a numeric id; a path with `..` or a leading `-` is refused). It uses the GitLab REST API v4:
   - **With glab:** install the GitLab CLI and run `glab auth login` (for a self-managed instance,

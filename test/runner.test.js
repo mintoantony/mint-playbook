@@ -220,6 +220,25 @@ test('run --no-publish claims and asks nothing itself, keeps the gh token from C
   assert.deepStrictEqual(plan.pr, []);
 }));
 
+test('run --no-publish with the jira tracker reads the JIRA queue and puts the claim and question in the plan', () => withSetup(async (s) => {
+  const st = s.st();
+  st.features.x.parked = { reason: 'test', at: 'now' };
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+  const calls = [];
+  const exec = (req) => {
+    calls.push(req.method);
+    return { status: 200, text: JSON.stringify({ issues: [{ key: 'PROJ-7', fields: { summary: 'Export to CSV', description: 'Users want CSV.', labels: ['agent-ready'] } }] }) };
+  };
+  const tracker = require('../lib/tracker/jira').jira({ project: 'PROJ' }, { exec, vars: { JIRA_BASE_URL: 'https://acme.atlassian.net', JIRA_PAT: 'p' } });
+  s.stage('question');
+  let out = '';
+  const rc = await main(['node', 'playbook', 'run', '--once', '--no-publish'], { ...s.ctx, tracker, stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} } });
+  assert.strictEqual(rc, 0, out);
+  assert.deepStrictEqual(calls, ['GET'], 'nothing is written to JIRA from the runner job');
+  const plan = JSON.parse(fs.readFileSync(path.join(s.d, '.playbook', 'publish.json'), 'utf8'));
+  assert.deepStrictEqual(plan.queue.map((q) => q.claim || q.ask), ['PROJ-7', 'PROJ-7']);
+}));
+
 // L3-13: items filed with a preset kind and tier.
 function presetQueue(s, fields) {
   queued(s);
