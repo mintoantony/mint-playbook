@@ -780,13 +780,15 @@ behind it: GitHub (#4), JIRA (#5), GitLab (#60) and more (#6).
     the `api` scope) and, for a self-managed instance, `GITLAB_HOST=gitlab.example.com` (default
     `gitlab.com`). `GITLAB_HOST` must use https (plain http only for `localhost` or `127.0.0.1`).
     Credentials come only from the environment, never from config, and never appear in messages.
+    Redirects are refused, so the token goes only to `GITLAB_HOST`; point it at the final address.
 
   The feature becomes an issue labelled `playbook::feature`, with `intent.md` as its description.
   Each requirement and task becomes an issue labelled `playbook::requirement` or `playbook::task`
   whose description says `Part of #<feature>`, and it is linked to the feature as a related issue.
   If GitLab refuses the link, the feature's description gets a `- [ ] #<iid>` line instead.
   `tracker.labels` (comma-separated) adds labels to every item. GitLab creates missing labels.
-  - Gate requests, approvals, rejections, reopens and the release are commented on the feature.
+  - Gate requests, approvals, rejections, reopens, the release and a pull request's link are
+    commented on the feature.
   - Approving the tasks gate adds the label `doing` (`tracker.doing` to rename it) to the feature
     and its tasks; a done task gets a comment and is closed; the release closes the feature.
     Any other event warns and changes nothing.

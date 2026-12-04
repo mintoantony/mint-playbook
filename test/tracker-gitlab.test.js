@@ -151,6 +151,8 @@ test('gitlab events: gate news on the feature, tasks approved labels doing, task
   a.onEvent('approve', { gate: 'tasks', keys });
   a.onEvent('task-done', { task: 'T1', keys });
   a.onEvent('release', { keys });
+  a.onEvent('pr', { url: 'https://gitlab.com/g/p/-/merge_requests/9', keys });
+  a.onEvent('pr', { keys });
   assert.deepStrictEqual(g.sent().slice(3), [
     'POST projects/42/issues/1/notes {"body":"The plan gate is rejected: too vague"}',
     'POST projects/42/issues/1/notes {"body":"The tasks gate is approved."}',
@@ -160,6 +162,7 @@ test('gitlab events: gate news on the feature, tasks approved labels doing, task
     'PUT projects/42/issues/3 {"state_event":"close"}',
     'POST projects/42/issues/1/notes {"body":"Released."}',
     'PUT projects/42/issues/1 {"state_event":"close"}',
+    'POST projects/42/issues/1/notes {"body":"Pull request: https://gitlab.com/g/p/-/merge_requests/9"}',
   ]);
   assert.strictEqual(err.text(), '');
   const n = g.calls.length;
