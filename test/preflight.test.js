@@ -156,3 +156,12 @@ test('review fixes: near-miss entries, relative paths outside the project, exclu
     has(pf.check(s.d, s.config, { ...s.opts, settings: 'gone.json' }).problems, 'gone.json cannot be read');
   } finally { s.done(); }
 });
+
+test('on macOS a denyWrite entry covers a path that differs only in case', () => {
+  const upper = { sandbox: { ...GOOD.sandbox, filesystem: { denyWrite: GOOD.sandbox.filesystem.denyWrite.map((e) => e.toUpperCase()) } } };
+  const s = setup(upper);
+  try {
+    assert.deepStrictEqual(pf.check(s.d, s.config, { ...s.opts, platform: 'darwin' }).problems, []);
+    assert.ok(pf.check(s.d, s.config, s.opts).problems.some((p) => /denyWrite does not cover/.test(p)));
+  } finally { s.done(); }
+});
