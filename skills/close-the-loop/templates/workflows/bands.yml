@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  issues: write # files 2sigma and 3sigma findings as agent-ready issues (the mint-playbook work queue)
 
 jobs:
   bands:
@@ -33,6 +34,27 @@ jobs:
             for (const x of f) console.log('::warning title=Control band ' + x.tier + '::' + x.metric + ': ' + x.rule + ' (latest ' + x.latest + ') -> ' + x.action);
             // 1sigma is logged only (see tiers in bands.yaml); 2sigma and 3sigma fail the job.
             process.exit(f.some((x) => x.tier !== '1sigma') ? 1 : 0);
+          "
+      # Each 2sigma or 3sigma finding becomes one agent-ready issue of kind maintenance, unless an
+      # open agent-ready issue has the same title. A 3sigma item carries `human`, so the runner
+      # parks it for a person. Remove this step if the project's tracker is not GitHub.
+      - name: File queue items
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const { execFileSync } = require('child_process');
+            const text = fs.existsSync('findings.json') ? fs.readFileSync('findings.json', 'utf8').trim() : '';
+            const items = text ? JSON.parse(text).items || [] : [];
+            const gh = (args, input) => execFileSync('gh', args, { encoding: 'utf8', input });
+            if (items.length) { try { gh(['label', 'create', 'agent-ready', '--color', '0e8a16']); } catch {} }
+            for (const i of items) {
+              const open = JSON.parse(gh(['issue', 'list', '--state', 'open', '--label', 'agent-ready', '--search', JSON.stringify(i.title) + ' in:title', '--json', 'title']));
+              if (open.some((x) => x.title === i.title)) { console.log('already queued: ' + i.title); continue; }
+              console.log('queued: ' + gh(['issue', 'create', '--title', i.title, '--label', 'agent-ready', '--body-file', '-'], i.body + '\n\n' + i.marker).trim());
+            }
           "
       - name: Upload findings
         if: always()

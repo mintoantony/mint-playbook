@@ -52,6 +52,11 @@ test('guards.decideApprovalCommand', () => {
   assert.strictEqual(guards.decideApprovalCommand('npm test'), null);
   assert.strictEqual(guards.decideApprovalCommand('node bin/playbook.js request spec'), null);
   assert.strictEqual(guards.decideApprovalCommand(undefined), null);
+  // L3-13: the agent never files work for the runner; a person or CI does.
+  for (const c of ['node bin/playbook.js queue add --title t --kind maintenance', 'node "C:/x/playbook.js" "queue" add --title t', 'node playbook.js deps --queue', 'node playbook.js deps --x --queue']) {
+    assert.match(guards.decideApprovalCommand(c), /queued only by a person/, c);
+  }
+  for (const c of ['node bin/playbook.js queue', 'node bin/playbook.js queue list', 'node bin/playbook.js deps']) assert.strictEqual(guards.decideApprovalCommand(c), null, c);
 });
 
 test('H0 await-approval context', () => withRepo((d) => {
