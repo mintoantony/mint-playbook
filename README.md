@@ -274,6 +274,8 @@ The playbook follows your team's git conventions through nine config keys
   set `remote upstream` and `pushRemote origin`: the branch goes to your fork and the PR is opened
   with `gh pr create --repo <upstream owner/repo> --head <fork owner>:<branch>`.
   `config get remote` and `config get pushRemote` print the values in effect, defaults included.
+  `pr checks` and `pr comments` ask `gh` about gh's default repository, not `remote`: in a fork
+  checkout run `gh repo set-default <upstream owner/repo>` once, or they look for the PR in your fork.
 - **Release tag and CHANGELOG.** Off by default. With `config set changelog true`,
   `playbook.js release [--version <x.y.z>]` prepends an entry to `CHANGELOG.md` (created with a
   `# Changelog` heading when missing) and commits it as `docs(<slug>): changelog for v<version>`.
@@ -289,9 +291,15 @@ The playbook follows your team's git conventions through nine config keys
   after the merge instead if that matters to you.
 - **Worktree cleanup.** `playbook.js worktrees prune [--dry-run] [--force]` removes the worktrees
   of tasks that are `done` or `failed`, then git's stale worktree entries (`git worktree prune`).
-  A worktree with uncommitted changes or untracked files is never removed: it is listed as skipped.
-  `--force` is passed to `git worktree remove` only for worktrees that are clean (it removes
-  ones with submodules, for example). `--dry-run` only reports. The task branches are kept.
+  Run it with `--dry-run` first: that only reports what it would remove and what it skips.
+  Never removed, even with `--force`, and listed as skipped: a worktree with uncommitted changes or
+  untracked files, and one whose HEAD (a detached HEAD, or its branch) has commits that no other
+  branch holds, unless it is the tip a `done` task merged (`task set --sha`). The main checkout
+  and task paths that are not worktrees of this repository are never touched.
+  A worktree with **ignored files** (a `.env`, build output, `node_modules/`) is skipped too, with
+  the files listed, because removing the worktree deletes them. `--force` removes such a worktree
+  and its ignored files; that is all `--force` does. The playbook's own `.playbook/` folder in a
+  worktree does not count as ignored content. The task branches are kept.
 - **Large repositories.** Builder worktrees are ordinary `git worktree` checkouts of the same
   repository, so they share its object store and its clone settings:
   - **Partial clone** (`git clone --filter=blob:none`) works as it is: each worktree fetches the
