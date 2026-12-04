@@ -8,7 +8,8 @@
 // metrics.json: { "<metric>": [ { "t": "<ISO time or epoch ms>", "v": <number> }, ... ] }
 // For each metric named in bands.yaml the last `recent_points` points are the recent window
 // and the baseline is the points in the `baseline_days` days before that window.
-// Prints { "findings": [...] } as JSON. Exit 0, or 1 with --fail-on-findings when there are
+// Prints { "findings": [...], "notes": [...], "items": [...] } as JSON; items are the work-queue
+// items the findings file (see queueItem). Exit 0, or 1 with --fail-on-findings when there are
 // findings, or 2 on bad input.
 
 const fs = require('node:fs');
@@ -168,6 +169,23 @@ function findings(bands, metrics, notes = []) {
   return out;
 }
 
+// A finding as a work-queue item of kind maintenance (mint-playbook L3-13). 1sigma is only
+// logged. 2sigma is filed at a minimum tier of L1 and may flow through the project's policy.
+// 3sigma is filed with `human`: the runner parks it for a person and never starts it. The marker
+// is the one mint-playbook reads in a GitHub issue body.
+function queueItem(f) {
+  if (f.tier !== '2sigma' && f.tier !== '3sigma') return null;
+  const human = f.tier === '3sigma';
+  return {
+    title: `Control band ${f.tier} on ${f.metric}`,
+    kind: 'maintenance',
+    tier: 'L1',
+    human,
+    body: `${f.metric}: ${f.rule}. Latest ${f.latest} at ${f.at}; baseline mean ${f.mean}, sd ${f.sd}.\n\nDiagnose it read-only first, then bring ${f.metric} back inside its band.`,
+    marker: `<!-- playbook-item kind:maintenance tier:L1${human ? ' human' : ''} -->`,
+  };
+}
+
 function main(argv) {
   const args = argv.filter((a) => !a.startsWith('--'));
   const fail = argv.includes('--fail-on-findings');
@@ -193,7 +211,8 @@ function main(argv) {
     process.stderr.write(`${e.message}\n`);
     return 2;
   }
-  process.stdout.write(`${JSON.stringify({ findings: result, notes }, null, 2)}\n`);
+  const items = result.map(queueItem).filter(Boolean);
+  process.stdout.write(`${JSON.stringify({ findings: result, notes, items }, null, 2)}\n`);
   return fail && result.length ? 1 : 0;
 }
 
@@ -206,6 +225,6 @@ function run(argv) {
   }
 }
 
-module.exports = { stats, evaluate, parseBands, findings, validateMetrics };
+module.exports = { stats, evaluate, parseBands, findings, validateMetrics, queueItem };
 
 if (require.main === module) process.exitCode = run(process.argv.slice(2));

@@ -66,7 +66,7 @@ stopped. It reads the state, so a new session works too.
 | 5 | Build in parallel waves: branch, test baseline, T0 applies the bootstrap, builders, merges, verifier | `run-tasks`, `feedback-loop`, `clean-code` | code and tests on `playbook/<slug>` | none (stops only on questions or failures) |
 | 6 | Review: reviewer and security-reviewer in parallel; Important findings become fix tasks | `pr-review` | `review-report.md` | `review` |
 | 7 | Release notes; after approval push and `gh pr create`, or leave the local branch | `release-gate` | `release-notes.md`, PR link | `release` |
-| 8 | Maintain: control bands or an incident open a new feature at the `intent` gate | `close-the-loop` | new feature folder | `intent` |
+| 8 | Maintain: control-band findings become `maintenance` items in the work queue; an incident to fix now opens a new feature at the `intent` gate | `close-the-loop` | new feature folder | `intent` |
 
 How a gate works:
 
@@ -280,7 +280,7 @@ plugin uses that name.
 | `/mint-playbook:verify [all]` | Run the verifier on the last merged wave, or on the whole branch. |
 | `/mint-playbook:review [slug]` | Review the branch, write `review-report.md` and request the `review` gate. |
 | `/mint-playbook:release [slug]` | Write release notes, request the `release` gate, then push and open the PR. |
-| `/mint-playbook:maintain [finding \| incident]` | Turn a production signal into a new feature that stops at `intent`. |
+| `/mint-playbook:maintain [finding \| incident]` | Turn a band finding into a `maintenance` item in the work queue, or an incident to fix now into a new feature that stops at `intent`. |
 | `/mint-playbook:status [slug]` | Show where the feature stands and what comes next. |
 | `/mint-playbook:statusline` | Offer to add the playbook status line to `~/.claude/settings.json`. It shows the setting and asks before writing. |
 | `/mint-playbook:approve <gate>` | **Human only.** Approve a gate. |
@@ -318,7 +318,7 @@ node <plugin>/bin/playbook.js status | next --json | waves | tasks validate | co
 | `clean-code` | Clean Code and SOLID with judgment. Builders write and tidy their task's code with it (inside `owns`, proof after each step); the reviewer runs a clean-code and SOLID pass on the feature diff. Adapted from the clean-code skill. |
 | `pr-review` | Review gate: diff and suite output go to reviewer and security-reviewer. |
 | `release-gate` | Release notes, the `release` gate, push and PR. Also covers the deploy hook templates. |
-| `close-the-loop` | Control bands (`bands.yaml` and a detector) and incidents start a new intent. |
+| `close-the-loop` | Control bands (`bands.yaml` and a detector) file `maintenance` items in the work queue (a 3-sigma finding waits for a person); an incident to fix now starts a new intent. |
 | `evals` | Headless evals for CLAUDE.md and `.claude` changes, run in temporary worktrees. |
 | `policy-skills` | Write a policy skill (security, brand, UX, compliance). Helps decide whether a rule belongs in a skill or in CLAUDE.md. |
 
@@ -406,7 +406,7 @@ write state itself.
 - The skills work unchanged.
 - The runner refuses these commands from a stage:
   - `approve`, `approve-by-policy`, `reject`, `reopen`, `record-verdict`, `resume`, `run`,
-    `preflight`, `tracker` and `queue`;
+    `preflight`, `tracker`, `queue` and `deps`;
   - every `config` change;
   - `sync` and `task merge`, because git runs hooks the agent can write, outside the sandbox;
   - any command whose cwd is outside the repository.
@@ -434,8 +434,44 @@ write state itself.
   and a person removes `needs-human` to put the item back. Locally, `queue` shows the question,
   and a person deletes the item's file in `.playbook/queue/` to put it back.
 - **`playbook.js queue`** lists the ready items and, locally, the claimed and parked ones.
+- **Preset kind and tier.** An item may say what it is (L3-13). In `queue.md`, put `kind:`,
+  `tier:` and `human:` lines right under the heading. On GitHub, put a marker in the issue body:
+  `<!-- playbook-item kind:maintenance tier:L1 human -->`.
+  - A preset kind is used as it is. A preset tier is a minimum: triage may raise it, never lower
+    it. With both preset, there is no triage stage.
+  - `human` means only a person may start the item, for example a 3-sigma production finding.
+    The runner parks it with `needs-human` and never starts it. To let the runner take it, remove
+    the flag and put the item back.
+  - A preset value the runner does not understand parks the item, so a mistyped `human` is never
+    dropped.
+- **Filing items: `playbook.js queue add --title <t> --kind <kind> [--tier L0-L3] [--human]
+  [--body-file <f>]`.** With no tracker it appends `## Q<n>: <title>` and the preset lines to
+  `queue.md`; with `tracker github` it opens an issue labelled `agent-ready` with the marker. An open
+  item with the same title is not filed twice: the command prints `already queued` and its key. It
+  is for a person, a CI job or the runner: the relay refuses it from a stage.
+- **Maintenance items** are filed by `close-the-loop` band findings (see Maintain) and by the
+  dependency check below. The policy treats them like any other item: there is no special path. A
+  patch bump filed at `L0` can go from the queue to a reviewed PR with no person involved when
+  `playbook-policy.yaml` puts every gate of `L0` under `policy`. The floor from the diff still
+  applies, so a bump that touches a path rule or a control path rises. The merge with no person
+  waits for the PR loop (L3-11) and `autoMerge`.
+- **Dependency check: `playbook.js deps [--queue]`** (opt-in; it never runs by itself). In a
+  project with `package.json`, it reads `npm outdated --json` and `npm audit --json`. Without
+  `--queue` it lists what it found; with `--queue` it files one `maintenance` item per finding:
+
+  | Finding | Minimum tier |
+  |---|---|
+  | patch update (`1.2.3` to `1.2.4`) | `L0` |
+  | minor update, or a patch below `1.0` | `L1` |
+  | major update, a minor below `1.0`, or a version npm does not give as `x.y.z` | `L2` |
+  | `npm audit` high | `L2` |
+  | `npm audit` critical | `L3` |
+
+  Lower audit severities are not filed. Run it from a person's shell or a scheduled job.
 - **Limits.** Only `tracker github` and the local file have a queue. A claim is not released when
   its feature is done; the issue keeps `in-progress` until a person or the PR loop (L3-11) closes it.
+  Locally, an item stays in `queue.md` until a person removes it, so `queue add` will not file the
+  same title again until then.
 
 ### Headless runs
 
