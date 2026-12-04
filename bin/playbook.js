@@ -19,8 +19,8 @@ const { policy } = require('../lib/cli/policy');
 const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, sync };
 const USAGE = [
   'usage: playbook <command> [args]',
-  '  init <slug> --title <t>        status [--json]         next [--json]',
-  '  feature new <slug> --title <t> feature use <slug> | --none',
+  '  init <slug> --title <t> [--bug]   status [--json]         next [--json]',
+  '  feature new <slug> --title <t> [--bug]   feature use <slug> | --none',
   '  request|approve|reopen <gate>  reject <gate> <reason...>',
   '  approve-by-policy <gate>   record-verdict <gate> --file <report> [--sha <c>] [--reviewer <n>]   (runner only)',
   '  tasks validate   waves [--next] [--limit n] [--json]   progress   proof [--red]',
