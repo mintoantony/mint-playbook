@@ -39,13 +39,13 @@ A flat baseline (sd of zero) never fires. Run it by hand with `node detect-bands
 
 1. **Log.** Record the finding (metric, tier, rule, latest value, time) in the project's incident log or ticket. A `1sigma` finding stops here unless it repeats.
 2. **Diagnose, read-only.** For `2sigma` and `3sigma`, save the finding and any logs to a file, then dispatch the `incident-analyst` agent with those paths. It reads and reports; it changes nothing.
-3. **File it in the work queue**, unless the scheduled workflow already did (the user can tell you, or `node "<skill base directory>/../../bin/playbook.js" queue` lists it). Write the finding and the diagnosis to a file, then run:
+3. **Have the user file it in the work queue**, unless the scheduled workflow already did (`node "<skill base directory>/../../bin/playbook.js" queue` lists it). Write the finding and the diagnosis to a file. You never run `queue add` yourself: work for the autonomous runner is filed only by a person or CI, and a hook denies it to you. Show the user this command, with the plugin path, tier and file filled in, to type at the prompt:
 
    ```
-   node "<skill base directory>/../../bin/playbook.js" queue add --title "Control band <tier> on <metric>" --kind maintenance --tier L1 --body-file <file>
+   ! node "<skill base directory>/../../bin/playbook.js" queue add --title "Control band <tier> on <metric>" --kind maintenance --tier L1 --body-file <file>
    ```
 
-   Add `--human` for a `3sigma` finding. Use the exact title shown, so a finding the workflow filed is not filed twice. The command prints the item's key, or `already queued`. Tell the user the item is queued, and stop: the runner or a person picks it up from the queue, and the project's policy decides how much a person sees. The user may dismiss it by deleting the item (on GitHub, by closing the issue).
+   Add `--human` for a `3sigma` finding. Use the exact title shown, so a finding the workflow filed is not filed twice. The command prints the item's key, or `already queued`. Then stop: the runner or a person picks it up from the queue, and the project's policy decides how much a person sees. The user may dismiss it by deleting the item (on GitHub, by closing the issue).
 
 ## An incident to fix now
 

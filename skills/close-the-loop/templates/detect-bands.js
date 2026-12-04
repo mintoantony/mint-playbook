@@ -176,12 +176,13 @@ function findings(bands, metrics, notes = []) {
 function queueItem(f) {
   if (f.tier !== '2sigma' && f.tier !== '3sigma') return null;
   const human = f.tier === '3sigma';
+  const clean = (s) => String(s).replace(/<!--|-->/g, ''); // the text cannot carry a marker of its own
   return {
-    title: `Control band ${f.tier} on ${f.metric}`,
+    title: clean(`Control band ${f.tier} on ${f.metric}`),
     kind: 'maintenance',
     tier: 'L1',
     human,
-    body: `${f.metric}: ${f.rule}. Latest ${f.latest} at ${f.at}; baseline mean ${f.mean}, sd ${f.sd}.\n\nDiagnose it read-only first, then bring ${f.metric} back inside its band.`,
+    body: clean(`${f.metric}: ${f.rule}. Latest ${f.latest} at ${f.at}; baseline mean ${f.mean}, sd ${f.sd}.\n\nDiagnose it read-only first, then bring ${f.metric} back inside its band.`),
     marker: `<!-- playbook-item kind:maintenance tier:L1${human ? ' human' : ''} -->`,
   };
 }

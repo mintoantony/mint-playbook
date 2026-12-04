@@ -437,8 +437,14 @@ write state itself.
   and a person deletes the item's file in `.playbook/queue/` to put it back.
 - **`playbook.js queue`** lists the ready items and, locally, the claimed and parked ones.
 - **Preset kind and tier.** An item may say what it is (L3-13). In `queue.md`, put `kind:`,
-  `tier:` and `human:` lines right under the heading. On GitHub, put a marker in the issue body:
-  `<!-- playbook-item kind:maintenance tier:L1 human -->`.
+  `tier:` and `human:` lines right under the heading. Lines that start with these words directly
+  under a heading are always read as the preset, not as the description. On GitHub, put a marker
+  in the issue body: `<!-- playbook-item kind:maintenance tier:L1 human -->`. The runner honours a
+  marker only when the issue's author is the owner, a member or a collaborator, or the
+  `github-actions[bot]` of the bands workflow. Anyone else's marker is ignored, and triage runs.
+  - Presets fail closed. If several lines or markers are given, `human` from any of them stays set,
+    and the highest tier wins. Two different kinds, an unknown value, or a marker that does not
+    close park the item.
   - A preset kind is used as it is. A preset tier is a minimum: triage may raise it, never lower
     it. With both preset, there is no triage stage.
   - `human` means only a person may start the item, for example a 3-sigma production finding.
@@ -450,12 +456,15 @@ write state itself.
   [--body-file <f>]`.** With no tracker it appends `## Q<n>: <title>` and the preset lines to
   `queue.md`; with `tracker github` it opens an issue labelled `agent-ready` with the marker. An open
   item with the same title is not filed twice: the command prints `already queued` and its key. It
-  is for a person, a CI job or the runner: the relay refuses it from a stage.
+  is for a person or a CI job. The relay refuses it from a stage, and the approval guard denies
+  `queue add` and `deps --queue` to an agent's shell. An agent shows the user the command to type
+  with `!` instead.
 - **Maintenance items** are filed by `close-the-loop` band findings (see Maintain) and by the
   dependency check below. The policy treats them like any other item: there is no special path. A
   patch bump filed at `L0` can go from the queue to a reviewed PR with no person involved when
   `playbook-policy.yaml` puts every gate of `L0` under `policy`. The floor from the diff still
-  applies, so a bump that touches a path rule or a control path rises. The merge with no person
+  applies, so a bump that touches a path rule or a control path rises. `package.json` and the
+  lockfiles are not control paths. Add a path rule if your project wants them at a higher tier. The merge with no person
   waits for the PR loop (L3-11) and `autoMerge`.
 - **Dependency check: `playbook.js deps [--queue]`** (opt-in; it never runs by itself). In a
   project with `package.json`, it reads `npm outdated --json` and `npm audit --json`. Without
@@ -465,11 +474,14 @@ write state itself.
   |---|---|
   | patch update (`1.2.3` to `1.2.4`) | `L0` |
   | minor update, or a patch below `1.0` | `L1` |
-  | major update, a minor below `1.0`, or a version npm does not give as `x.y.z` | `L2` |
+  | major update, or a minor below `1.0` | `L2` |
   | `npm audit` high | `L2` |
   | `npm audit` critical | `L3` |
 
-  Lower audit severities are not filed. Run it from a person's shell or a scheduled job.
+  A prerelease, a version npm does not give as `x.y.z`, or a `latest` below `current` is `L2`.
+  Lower audit severities are not filed. If `npm outdated` fails, the command fails. If `npm audit`
+  fails, it says that vulnerabilities were not checked and exits 1. Run it from a person's shell
+  or a scheduled job.
 - **Limits.** Only `tracker github` and the local file have a queue. A claim is not released when
   its feature is done; the issue keeps `in-progress` until a person or the PR loop (L3-11) closes it.
   Locally, an item stays in `queue.md` until a person removes it, so `queue add` will not file the

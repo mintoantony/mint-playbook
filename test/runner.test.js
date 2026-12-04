@@ -276,6 +276,12 @@ test('queue add and deps --queue file items; both are refused through the relay'
   assert.deepStrictEqual(items.map((i) => [i.key, i.kind, i.tier]), [['Q1', 'maintenance', 'L1'], ['Q2', 'maintenance', 'L0']]);
   const relay = require('../lib/relay');
   assert.ok(relay.refusal(['queue', 'add']) && relay.refusal(['deps', '--queue']));
+  // A failed npm is never an all-clear.
+  const run = async (fake) => { const x = io(); let err = ''; const rc = await main(['node', 'playbook', 'deps'], { ...s.ctx, npm: fake, ...x, stderr: { write: (e) => { err += e; } } }); return { rc, out: x.out, err }; };
+  let r = await run((a) => (a[0] === 'outdated' ? JSON.stringify({ error: { code: 'ENOLOCK', summary: 'no lockfile' } }) : '{}'));
+  assert.deepStrictEqual([r.rc !== 0, /no lockfile/.test(r.err), /no outdated/.test(r.out)], [true, true, false]);
+  r = await run((a) => (a[0] === 'outdated' ? '{}' : JSON.stringify({ error: { summary: 'registry down' } })));
+  assert.deepStrictEqual([r.rc, /vulnerabilities were not checked/.test(r.err), /audit findings/.test(r.out)], [1, true, false]);
 }));
 
 test('run refuses to start when preflight fails', () => withSetup(async (s) => {
