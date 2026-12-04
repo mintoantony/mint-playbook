@@ -720,11 +720,11 @@ not keep stage costs.
 ## Issue trackers
 
 Skills never talk to a tracker. The CLI calls one small adapter, and other trackers plug in
-behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62) and more (#6).
+behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62), Linear (#64) and more (#6).
 
 - **Choosing a tracker.** `config set tracker <name>` picks the adapter. The default is `none`, where every call
   is a no-op, so a project without a tracker behaves exactly as before. The adapters are `none`,
-  `github`, `jira`, `gitlab` and `azure`; `config set` refuses names that do not exist yet. Adapter options are keys such as
+  `github`, `jira`, `gitlab`, `azure` and `linear`; `config set` refuses names that do not exist yet. Adapter options are keys such as
   `config set tracker.repo owner/name` or `tracker.project KEY`.
 - **GitHub** (`config set tracker github`, optional `tracker.repo owner/name`; otherwise the
   checkout's own repository). It works through the `gh` CLI and its login (`gh auth login`):
@@ -834,6 +834,35 @@ behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62) and m
 
   Not supported yet: pull requests through `az repos`, `azure-pipelines.yml` templates (#6), the
   `az boards` CLI as a transport, and Microsoft Entra tokens instead of a PAT.
+- **Linear** (`config set tracker linear` and `config set tracker.team ENG`, the team's key in
+  uppercase letters and digits). It uses the Linear GraphQL API at `https://api.linear.app/graphql`:
+  - **Credentials:** a personal API key (Linear: Settings > Account > Security & access) in
+    `LINEAR_API_KEY`, sent as the `Authorization` header without `Bearer`. An OAuth access token
+    (`lin_oauth_…`) in the same variable is sent as a Bearer token. Give the key read and write
+    access, limited to the team where Linear lets you. It comes only from the environment, never
+    from config, and never appears in messages.
+  - **Host:** always `api.linear.app`, https only, with no override. Redirects are refused.
+  - Every value is sent as a GraphQL variable, never written into the query text.
+
+  The feature becomes an issue labelled `playbook-feature`, with `intent.md` as its description.
+  Each requirement and task becomes a sub-issue of it labelled `playbook-requirement` or
+  `playbook-task`. The feature is an issue, not a Linear Project, because a project has no labels or
+  workflow states and takes project updates instead of comments. A label is taken from the
+  workspace or the team, or created in the team. Options: `tracker.featureLabel`,
+  `tracker.requirementLabel`, `tracker.taskLabel`, and the workflow state names `tracker.doing`
+  and `tracker.done` (defaults `In Progress`, `Done`), looked up by name in the team.
+  - Keys are issue identifiers (`ENG-123`), so `pr title` and `pr body` carry them and Linear's
+    GitHub integration links the pull request.
+  - Gate requests, approvals, rejections, reopens, the release and a pull request's link are
+    commented on the feature.
+  - Approving the tasks gate moves the feature and its tasks to `doing`; a done task gets a
+    comment and moves to `done`; the release moves the feature to `done`. A state name the team's
+    workflow lacks warns and leaves the issue as it is. Any other event warns and changes nothing.
+  - Before each requirement or task is created, a search finds one made earlier (exact title, its
+    kind's label and the same parent), so a lost answer never makes a duplicate.
+
+  Not supported yet: the Linear MCP server as a transport, Linear Projects, cycles and estimates,
+  and the OAuth sign-in flow itself (bring your own token).
 - **Interface.** Every adapter call returns `{ key, url }`. The calls are `createEpic`,
   `createItem`, `link`, `transition`, `comment` and `find`. An optional `onEvent(name, data)`
   decides what a playbook event means to that tracker.
