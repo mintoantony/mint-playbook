@@ -22,5 +22,15 @@ jobs:
           git config --global user.name "ci"
           git config --global user.email "ci@example.com"
           git config --global init.defaultBranch main
+      # Claude Code's sandbox runtime, so test/sandbox.test.js checks the real sandbox on Linux.
+      # The plugin itself needs no dependencies; without srt that one test is skipped.
+      - name: Install srt (Linux)
+        if: runner.os == 'Linux' && matrix.node == 20
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          npm install -g @anthropic-ai/sandbox-runtime
+          srt -c true && echo "srt works"
       - name: Test (no dependencies to install)
         run: npm test
