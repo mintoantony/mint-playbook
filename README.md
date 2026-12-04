@@ -715,11 +715,11 @@ not keep stage costs.
 ## Issue trackers
 
 Skills never talk to a tracker. The CLI calls one small adapter, and other trackers plug in
-behind it: GitHub (#4), JIRA (#5) and more (#6).
+behind it: GitHub (#4), JIRA (#5), GitLab (#60) and more (#6).
 
 - **Choosing a tracker.** `config set tracker <name>` picks the adapter. The default is `none`, where every call
   is a no-op, so a project without a tracker behaves exactly as before. The adapters are `none`,
-  `github` and `jira`; `config set` refuses names that do not exist yet. Adapter options are keys such as
+  `github`, `jira` and `gitlab`; `config set` refuses names that do not exist yet. Adapter options are keys such as
   `config set tracker.repo owner/name` or `tracker.project KEY`.
 - **GitHub** (`config set tracker github`, optional `tracker.repo owner/name`; otherwise the
   checkout's own repository). It works through the `gh` CLI and its login (`gh auth login`):
@@ -758,6 +758,30 @@ behind it: GitHub (#4), JIRA (#5) and more (#6).
   - Before each create, a JQL search finds an issue made earlier (by parent, or by summary for the
     Epic, then an exact summary match), so a lost answer never makes a duplicate. If JIRA is unreachable, calls go to
     `tracker pending` and the playbook carries on. Tokens never appear in messages.
+- **GitLab** (`config set tracker gitlab` and `config set tracker.project group/project`, a path
+  or a numeric id; a path with `..` or a leading `-` is refused). It uses the GitLab REST API v4:
+  - **With glab:** install the GitLab CLI and run `glab auth login` (for a self-managed instance,
+    `glab auth login --hostname gitlab.example.com`). When `glab` is on the PATH and logged in, every
+    call goes through `glab api` and its login.
+  - **With a token:** otherwise set `GITLAB_TOKEN` (a personal, project or group access token with
+    the `api` scope) and, for a self-managed instance, `GITLAB_HOST=gitlab.example.com` (default
+    `gitlab.com`). `GITLAB_HOST` must use https (plain http only for `localhost` or `127.0.0.1`).
+    Credentials come only from the environment, never from config, and never appear in messages.
+
+  The feature becomes an issue labelled `playbook::feature`, with `intent.md` as its description.
+  Each requirement and task becomes an issue labelled `playbook::requirement` or `playbook::task`
+  whose description says `Part of #<feature>`, and it is linked to the feature as a related issue.
+  If GitLab refuses the link, the feature's description gets a `- [ ] #<iid>` line instead.
+  `tracker.labels` (comma-separated) adds labels to every item. GitLab creates missing labels.
+  - Gate requests, approvals, rejections, reopens and the release are commented on the feature.
+  - Approving the tasks gate adds the label `doing` (`tracker.doing` to rename it) to the feature
+    and its tasks; a done task gets a comment and is closed; the release closes the feature.
+    Any other event warns and changes nothing.
+  - Before each requirement or task is created, a search finds one made earlier (exact title, its
+    kind's label and `Part of #<feature>`), so a lost answer never makes a duplicate.
+
+  Not supported yet: GitLab Epics (a Premium feature) for the feature, merge requests through
+  `glab`, and `.gitlab-ci.yml` templates for tests, evals and review (#6).
 - **Interface.** Every adapter call returns `{ key, url }`. The calls are `createEpic`,
   `createItem`, `link`, `transition`, `comment` and `find`. An optional `onEvent(name, data)`
   decides what a playbook event means to that tracker.
