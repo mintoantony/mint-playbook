@@ -294,6 +294,58 @@ test('--no-publish plans the release on every run until the tracker shows it don
   assert.match(r.out, /queue 12: released; feature x is done/);
 }));
 
+// #76: the planned release stops once a person reopened the issue, or after queue.finishRetries plans.
+const dueX = (s) => {
+  parkX(s);
+  const st = s.st();
+  st.features.x.source = { queue: '12', url: 'https://github.com/o/r/issues/12', released: false };
+  st.features.x.pr = { state: 'merged' };
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+};
+const plannedQ = (s) => JSON.parse(fs.readFileSync(path.join(s.d, '.playbook', 'publish.json'), 'utf8')).queue;
+const questionsX = (s) => fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8');
+
+test('--no-publish: an issue a person reopened after the finish is left open, and the retry stops (#76)', () => withSetup(async (s) => {
+  dueX(s);
+  const issue = { open: true, claimed: true };
+  const held = [];
+  const tracker = { name: 'github', queue: { ready: () => [], finished: () => !issue.open && !issue.claimed, held: (k) => { held.push(k); return issue.claimed; } } };
+  // The first run always plans the finish; held is not even read.
+  await runWith(s, tracker, '--no-publish');
+  assert.deepStrictEqual([plannedQ(s), held], [[{ finish: '12' }], []]);
+  // publish finishes it, then a person reopens it on purpose.
+  issue.claimed = false;
+  const r = await runWith(s, tracker, '--no-publish');
+  assert.deepStrictEqual(plannedQ(s), [], 'not closed again');
+  const src = s.st().features.x.source;
+  assert.ok(Date.parse(src.released));
+  assert.match(src.releaseNote, /the issue is open/);
+  assert.match(r.out, /queue 12: Feature x is done and its claim is released, but the issue is open/);
+  assert.match(questionsX(s), /queue item 12 not released by the runner[\s\S]*leaves it as it is/);
+  await runWith(s, tracker, '--no-publish');
+  assert.deepStrictEqual(plannedQ(s), [], 'stays stopped');
+}));
+
+test('--no-publish: after queue.finishRetries failed releases the runner stops and asks a person (#76)', () => withSetup(async (s) => {
+  dueX(s);
+  assert.strictEqual((await s.cli('config', 'set', 'queue.finishRetries', '2')).code, 0);
+  assert.notStrictEqual((await s.cli('config', 'set', 'queue.finishRetries', '0')).code, 0);
+  // Every publish fails: the claim stands and the issue stays open.
+  const tracker = { name: 'github', queue: { ready: () => [], finished: () => false, held: () => true } };
+  for (let n = 0; n < 2; n++) {
+    await runWith(s, tracker, '--no-publish');
+    assert.deepStrictEqual(plannedQ(s), [{ finish: '12' }], `plan ${n + 1}`);
+  }
+  const r = await runWith(s, tracker, '--no-publish');
+  assert.deepStrictEqual(plannedQ(s), []);
+  const src = s.st().features.x.source;
+  assert.deepStrictEqual([src.released, src.finishTries], [null, 2]);
+  assert.match(r.out, /queue 12: Feature x is done, but 2 planned releases did not close the item/);
+  assert.match(questionsX(s), /2 planned releases did not close the item[\s\S]*a person releases and closes it/);
+  await runWith(s, tracker, '--no-publish');
+  assert.deepStrictEqual(plannedQ(s), [], 'stays stopped');
+}));
+
 test('a queue item goes to the tracker adapter, and a question is posted there', () => withSetup(async (s) => {
   const st = s.st();
   st.features.x.parked = { reason: 'test', at: 'now' };

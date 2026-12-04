@@ -266,6 +266,22 @@ test('jira queue finish: every claim is released and the issue moves to Done', (
   assert.strictEqual(j.writes().length, n, 'finished already: no comment, label or transition');
 });
 
+test('jira queue held: the in-progress label or a standing claim; not after finish, even when Done is out of reach (#76)', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }]);
+  const a = adapter(j).queue;
+  assert.strictEqual(a.held('PROJ-1'), false);
+  assert.strictEqual(a.claim('PROJ-1', 'A'), true);
+  assert.strictEqual(a.held('PROJ-1'), true);
+  j.issues[0].labels = ['agent-ready'];
+  assert.strictEqual(a.held('PROJ-1'), true, 'the claim comment still stands');
+  // A finish whose workflow has no Done transition: the claim is gone, the issue stays open.
+  j.issues[0].labels.push('in-progress');
+  const exec = j.exec;
+  const noDone = adapter({ exec: (req) => (/\/transitions$/.test(new URL(req.url).pathname) && req.method === 'GET' ? { status: 200, text: '{"transitions":[]}' } : exec(req)) }).queue;
+  noDone.finish('PROJ-1');
+  assert.deepStrictEqual([noDone.finished('PROJ-1'), noDone.held('PROJ-1')], [false, false]);
+});
+
 test('jira queue finished: false while the issue is not Done or still labelled in-progress', () => {
   const j = fakeQueue([{ key: 'PROJ-1', summary: 'A', labels: ['agent-ready', 'in-progress'], status: 'Done' }]);
   const a = adapter(j).queue;
