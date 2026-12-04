@@ -497,6 +497,25 @@ write state itself.
     withdraws its own claim only. It drops the label only when no claim is left standing, so the
     winner keeps it. A plain `[playbook-release]` (a question, or a person) frees every claim.
   - Locally, a claim is a file created in `.playbook/queue/`, which only one runner can create.
+  - **Whose markers count.** On GitHub, a claim or release marker counts only when its author is
+    the runner's own gh login (`gh api user`, or the GraphQL viewer for an app or Actions token),
+    the owner, a member or a collaborator, or the `github-actions` bot: the same rule as the preset
+    marker. On JIRA, it counts only from the runner's own account (`GET /myself`) or an account in
+    `tracker.trustedFilers`. Anyone else's marker is ignored, so a stranger cannot block an item
+    with a fake claim or free a claim with a fake release. Runners signed in as different people
+    must each pass that rule (on JIRA: list their accounts in `tracker.trustedFilers`), or they
+    cannot see each other's claims and two could take one item.
+- **Epic.** A feature started from a tracker issue maps that issue as its epic in
+  `.playbook/tracker.json`, so `tracker sync` puts the requirements and tasks under it and creates
+  no second epic.
+- **Finished items.** When the PR loop sees the feature's PR merged, or a person ends it with
+  `resume --done`, the next run releases the item's claim. On GitHub it removes `in-progress`
+  and closes the issue if the PR's `Closes #n` has not; on JIRA it posts `[playbook-release]`,
+  drops `in-progress` and moves the issue to `done`. With `--no-publish` the release goes into
+  the plan, and `publish` makes it. A release that fails is tried again by the next run.
+- **A failure after the feature is created** (writing `request.md`, the state, or `risk propose`)
+  parks the feature and puts the item to a person, which releases the claim; `queue start` parks
+  it and withdraws its claim.
 - **Triage.** One `claude -p` session reads the item and answers with its kind (`feature`,
   `bugfix` or `maintenance`) and risk tier. The runner starts feature `issue-<n>` (or `q-<key>`)
   with that kind and proposed tier, and writes the item to `docs/playbook/<slug>/request.md`.
@@ -557,12 +576,9 @@ write state itself.
   Lower audit severities are not filed. If `npm outdated` fails, the command fails. If `npm audit`
   fails, it says that vulnerabilities were not checked and exits 1. Run it from a person's shell
   or a scheduled job.
-- **Limits.** Only `tracker github`, `tracker jira` and the local file have a queue. A claim is not released when
-  its feature is done; the issue keeps `in-progress` until a person or the PR loop (L3-11) closes it.
+- **Limits.** Only `tracker github`, `tracker jira` and the local file have a queue.
   Locally, an item stays in `queue.md` until a person removes it, so `queue add` will not file the
-  same title again until then. On GitHub and JIRA, claim and release markers are matched in
-  comments from any author, so anyone who can comment can block an item with a fake claim (or
-  release a claim with a fake release); a person then removes the comment. On JIRA, a runner that
+  same title again until then. On JIRA, a runner that
   cannot post its withdrawal leaves its marker standing; a person frees the item by commenting
   `[playbook-release]` and removing `in-progress`.
 
@@ -1060,8 +1076,10 @@ repository. Each run takes one step: `run --once`.
   itself (no `tar`): only plain files and directories under `.playbook/` and `docs/playbook/`
   pass, and a link, an absolute path, a `..` part or any other path refuses the whole archive
   before anything is written. Then it:
-  - makes the queue claims and asks the questions, through the tracker. A claim another runner
-    won in between is reported, and the job fails;
+  - makes the queue claims, asks the questions and releases finished items, through the tracker.
+    A claim another runner won in between is reported, and the job fails. The claim's author is
+    the write token's login (`github-actions[bot]`, or the owner of `PLAYBOOK_PUBLISH_TOKEN`),
+    which is the login publish compares markers against, so the runner job needs none;
   - for each released feature the runner worked on, pushes its branch (never forced, hooks off),
     opens its PR when there is none (title and `pr body`), and posts the evidence anchor
     (`evidence head`, checked to be `<count> sha256:<hash>`) as a PR comment when it pushed
