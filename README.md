@@ -146,7 +146,8 @@ nothing auto-merges.** An invalid file counts as no file until it is fixed.
 - tier: L0
   policy: [spec, plan, tasks, review]   # gates a policy may approve at L0
   human: [intent, release]              # optional; any gate not under policy is a person's
-  autoMerge: true
+  autoMerge: true                       # the runner may merge the PR (see The PR loop)
+  fixTasks: true                        # the runner may add the PR's proposed fix tasks
 - tier: L1
   policy: [spec, plan]
 - path: "migrations/**"                 # path rule: a diff touching it is at least L3
@@ -162,7 +163,8 @@ nothing auto-merges.** An invalid file counts as no file until it is fixed.
   server in `.mcp.json` (of any worktree) or `~/.claude.json` counts unless it is listed under
   `safeServers`, and a name containing `deploy` always counts. An unreadable config file counts
   too. Plugin-provided servers are not seen.
-- `policy check` warns when `autoMerge` is on at `L2` or `L3`.
+- `autoMerge` and `fixTasks` apply at `L0` and `L1` only. At `L2` and above they are ignored, and
+  `policy check` warns when either is set there.
 - The file is always denied to agents, and changing it makes the diff `L2` or higher, so a
   person edits and reviews it.
 - `node <plugin>/bin/playbook.js policy check` validates the file and prints what each tier
@@ -465,7 +467,7 @@ write state itself.
   `playbook-policy.yaml` puts every gate of `L0` under `policy`. The floor from the diff still
   applies, so a bump that touches a path rule or a control path rises. `package.json` and the
   lockfiles are not control paths. Add a path rule if your project wants them at a higher tier. The merge with no person
-  waits for the PR loop (L3-11) and `autoMerge`.
+  needs `autoMerge` at the tier (see The PR loop).
 - **Dependency check: `playbook.js deps [--queue]`** (opt-in; it never runs by itself). In a
   project with `package.json`, it reads `npm outdated --json` and `npm audit --json`. Without
   `--queue` it lists what it found; with `--queue` it files one `maintenance` item per finding:
@@ -745,6 +747,49 @@ these commands. They use the `gh` CLI and its login.
   and exit 0. The feature still finishes on its local branch.
 - A headless agent cannot run `pr`: the runner refuses it, since it would use the person's `gh`
   login outside the sandbox.
+
+### The PR loop
+
+After the release, `run` keeps each feature it worked on until its pull request is merged or the
+feature is parked (L3-11). Each run reads every such PR once, in the runner process; no agent
+stage takes part. A step:
+
+1. Reads the PR (`gh pr view`). Merged: the feature is done; this also clears a park, so a PR a
+   person merged ends the loop. Closed without a merge, or no PR: the feature parks.
+2. Parks when the PR head is not the local feature branch. The runner neither pushes nor pulls,
+   so fix commits built after the release are pushed by a person (`git push`), who then resumes.
+3. Reads CI (`pr checks`, no wait). Still running: it moves on and checks again next run.
+4. Reads review threads (`pr comments`). Only OWNER and COLLABORATOR comments count.
+5. Recomputes the risk tier from the local diff and the PR's own file list (`gh pr diff`).
+6. Failing checks and collaborators' threads become fix tasks when the policy sets `fixTasks` at
+   the tier (L0 or L1 only), with no control path in the diff: the feature goes back to build.
+   Otherwise the feature parks with the proposals, and a person adds them with `--add`.
+7. Merges only when **all** of these hold, and parks with every failed reason otherwise:
+   - (a) the policy sets `autoMerge` at the tier recomputed in step 5;
+   - (b) the tier is `L0` or `L1` (`L2` and above never auto-merge);
+   - (c) the diff touches no control path;
+   - (d) `evidence verify` passes;
+   - (e) the suite baseline is recorded;
+   - (f) CI is green: checks reported, all passing, none pending;
+   - (g) no unresolved review thread from a collaborator;
+   - (h) the PR head is the commit that was checked;
+   - the PR is not a draft, and its review decision is none or `APPROVED`;
+   - `mergeStrategy` is valid.
+
+   The runner first posts a `playbook/policy` commit status on the PR head (`success` only when
+   all hold, `failure` otherwise), then runs `gh pr merge <n> --<mergeStrategy>
+   --match-head-commit <sha>`, so nothing pushed after the check is merged. It never uses
+   `--admin` or `--auto`.
+
+**Branch protection is yours to set.** The runner does not configure it. On the base branch:
+
+- make `playbook/policy` a **required status check**, so a PR the policy has not cleared cannot
+  merge without a person who may bypass the check. Leave it optional if people merge `L2` work
+  without bypass rights: the runner posts `failure` on every PR it does not merge;
+- keep required human reviews and code-owner review where you want them. The runner never
+  approves a PR and never bypasses review: while review is required and not approved, it parks.
+
+Agents never approve PRs: no code path calls `gh pr review --approve`, and a test checks it.
 
 ## Configuration
 
