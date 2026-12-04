@@ -176,3 +176,33 @@ test('cli: stale testReport is deleted before the run', () => setup((d) => {
   assert.strictEqual(run(d, 'suite', 'check').code, 1);
   assert.strictEqual(fs.existsSync(path.join(d, 'rep.xml')), false);
 }));
+
+test('parseCoverage: istanbul, c8, node --test, coverage.py; null when absent', () => {
+  assert.strictEqual(suite.parseCoverage('File | % Stmts\nAll files |   85.5 |   70 | 100\n'), 85.5);
+  assert.strictEqual(suite.parseCoverage('Statements   : 91.2% ( 100/117 )\nBranches : 50%\n'), 91.2);
+  assert.strictEqual(suite.parseCoverage('# all files | 92.31 | 80.00 | 100.00 |\n'), 92.31);
+  assert.strictEqual(suite.parseCoverage('Name Stmts Miss Cover\nTOTAL   120   10   92%\n'), 92);
+  assert.strictEqual(suite.parseCoverage('All files | 10\nAll files | 60\n'), 60, 'the last matching line wins');
+  assert.strictEqual(suite.parseCoverage('ok 1 - a\n'), null);
+  assert.strictEqual(suite.parseCoverage('TOTAL\n'), null);
+});
+
+test('cli: coverage gate fails suite check below coverageMin; config validates the keys', () => setup((d) => {
+  setCfg(d, { test: 'node -e "console.log(\'ok 1 - a\')"' });
+  assert.strictEqual(run(d, 'suite', 'baseline').code, 0);
+  assert.strictEqual(run(d, 'config', 'set', 'coverageMin', '101').code, 1);
+  assert.strictEqual(run(d, 'config', 'set', 'coverageMin', 'x').code, 1);
+  assert.strictEqual(run(d, 'config', 'set', 'coverageMin', '80').code, 0);
+  assert.strictEqual(run(d, 'config', 'set', 'coverage', 'node -e "console.log(\'All files | 75.5 | 1\')"').code, 0);
+  let c = run(d, 'suite', 'check');
+  assert.strictEqual(c.code, 1);
+  assert.match(c.out, /suite: coverage 75\.5% is below the minimum 80%/);
+  assert.strictEqual(run(d, 'config', 'set', 'coverageMin', '75').code, 0);
+  c = run(d, 'suite', 'check');
+  assert.strictEqual(c.code, 0, c.out);
+  assert.match(c.out, /coverage: 75\.5% \(minimum 75%\)/);
+  run(d, 'config', 'set', 'coverage', 'node -e "console.log(1)"');
+  assert.match(run(d, 'suite', 'check').out, /suite: coverage: no total percentage found/);
+  assert.strictEqual(run(d, 'config', 'set', 'coverage', 'null').code, 0);
+  assert.match(run(d, 'suite', 'check').out, /suite: ok/);
+}));

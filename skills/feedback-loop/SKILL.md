@@ -24,6 +24,16 @@ The result must be quantifiable: a failing test, an exit code, a count. "Looks r
 
 If a test fails, fix the code, not the test. When you believe the test itself is wrong, stop and report that to the caller instead of changing it.
 
+## 2b. Strict TDD (`playbook.js config get tdd` prints `strict`)
+
+Every task with a `tests:` list goes red, then green, then refactor:
+
+1. **Red.** Write the tests named in `tests:` first. Run `playbook.js proof --red`; it must print `red recorded`. A run that passes, crashes, cannot start, or whose output does not name your test file records nothing: fix the test and run it again. Write no implementation code before this.
+2. **Green.** Write the smallest code that makes the tests pass. Run `playbook.js proof` until it exits 0. Do not change the named test files after the red run: `task check` compares them byte for byte and fails the task if they differ.
+3. **Refactor.** Tidy the code with the tests unchanged, re-running `playbook.js proof` after each step. The last proof must pass after your last edit.
+
+`progress.md` shows the time of each task's first red run and its last green run.
+
 ## 3. UI tasks
 
 Compare screenshots against the reference (a mockup, a spec image, or the previous state):
