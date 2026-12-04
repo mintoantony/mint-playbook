@@ -347,7 +347,7 @@ Questions to you are always asked in the main session, because subagents cannot 
 | H0 | SessionStart | Adds the active feature, stage, pending or stale gates and the next step to the session. |
 | H1 | PreToolUse `Bash\|PowerShell` | Denies commands that run `node ... playbook.js approve`, `approve-by-policy`, `record-verdict`, `reject`, `reopen` or `resume`, and `config set` of `maxRunUsd`, `maxStageUsd` or `protected`. Mentions of the words (a commit message, a grep pattern) pass. |
 | H2 | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` (shared entry, see below) | **Gate and ownership guard.** It always denies `.playbook/state.json`, `config.json` and `approvals/**`, `release/approved-changes.json` (the release manager edits it outside Claude), `playbook-policy.yaml` (a person edits it outside Claude), the configured `protected` paths, and approved (hash-locked) documents. Before the `tasks` gate it allows only `docs/playbook/**`. After it, a builder worktree may write only its task's `owns` and `shared` files, and the main session may write only `docs/playbook/**`. A builder is a subagent (its hook payload carries `agent_id`) working in a linked worktree; your own session in a linked worktree counts as the main session. These gate rules apply only while the active feature is in flight (see below). |
-| H3 | PreToolUse, shared entry with H2 | Test lock. For a bug-fix task, once the failing test is committed, it denies edits to that test: "fix the code, not the test". |
+| H3 | PreToolUse, shared entry with H2 | Test lock. For a bug-fix task, once the failing test is committed, it denies edits to that test: "fix the code, not the test". With `tdd` set to `strict`, it also denies edits to the task's other files until `proof --red` records a red run of its named tests. |
 | H4 | PreToolUse, shared entry with H2 | Secret guard. It denies content that looks like a key or token, and gives a best-effort deny when reading `.env*` or `secrets/**`. |
 | H5 | PostToolUse `Edit\|Write\|MultiEdit` | Runs the configured `lint` on the changed file only (not on files outside the worktree or under `docs/playbook/`). If lint fails, Claude gets the output and fixes it. It also records the last edit time for H8. |
 | H7 | PreToolUse `mcp__.*deploy.*__release` | Release gate. Dev is allowed and staging asks you. Prod is denied unless the `review` and `release` gates are approved, the last `release` approval was made by a person (not a policy), and `release/approved-changes.json` lists a ticket that matches the version. |
@@ -763,6 +763,8 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
 | `maxStageUsd` | none | Cost cap for one stage of a headless run, in dollars. Required by `preflight`; it may not exceed `maxRunUsd`. |
 | `protected` | `[]` | Comma-separated globs that no agent may edit, for example `migrations/**,.github/**`. |
 | `tdd` | `bugfix` | `strict`, `bugfix` or `off`. See [TDD modes](#tdd-modes). |
+| `coverage` | none | Optional coverage command, for example `npx c8 --reporter=text-summary npm test`. When set, `suite check` runs it the way it runs `test` (inside srt in a headless stage) and reads the total percentage. See [Coverage gate](#coverage-gate). `null` clears it. |
+| `coverageMin` | `0` | Lowest total coverage, in percent (0 to 100), that `suite check` accepts. `null` clears it. |
 | `branchPrefix` | `playbook/` | Prefix of new feature branches: `<prefix><slug>`. Must make a valid branch name. See [Git conventions](#git-conventions). |
 | `branchTemplate` | none | Feature branch name with `{prefix}`, `{slug}` (required) and `{key}`, for example `feature/{key}-{slug}`. Wins over `branchPrefix`. `null` clears it. |
 | `commitStyle` | `conventional` | `conventional` (`feat(<slug>): <id> <title>`) or `plain` (`<id> <title>`) for builder commits. |
@@ -781,11 +783,48 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
     fails and its output names one of the test files. A run that is killed, a command that could
     not run (exit 126 or 127), or output that never names the test counts as a crash, and nothing
     is recorded.
+  - Hook H3 holds the builder to tests first: until `proof --red` has recorded a red run, it
+    denies writes to the task's `owns` and `shared` files other than the named tests. The tests
+    may be written freely.
   - `task check` and the builder's stop hook pass only when a red run came before the last green
     run and the named test files are byte for byte the same in both runs. Weakening a test after
-    the red run therefore fails the task.
+    the red run therefore fails the task. After green the builder may refactor; the last proof
+    must still pass after the last edit.
+  - `tasks coverage` exits 1 when a requirement in `spec.md` has no test (see below).
   - The mode is fixed when `task start` runs, in `.playbook/active-task.json`, which the builder
     cannot edit.
+
+In every mode, `tasks coverage [--json]` maps each requirement (`R1`, `R2`, ... in `spec.md`) to
+the tasks that cover it and the files in their `tests:` lists, and names the requirements no test
+covers. A requirement covered only by the bootstrap task `T0`, which names no tests, is untested.
+Only `strict` treats an untested requirement as an error. The verifier runs it after each
+wave and reports the untested requirements. `progress` writes the time of each task's first red
+run and last green run into `progress.md` (`-` when there is none).
+
+### Coverage gate
+
+Optional, in any TDD mode. Set `coverage` to a command that prints a coverage summary and
+`coverageMin` to the lowest total you accept:
+
+```bash
+node <plugin>/bin/playbook.js config set coverage "npx c8 --reporter=text-summary npm test"
+node <plugin>/bin/playbook.js config set coverageMin 80
+```
+
+After the suite passes its baseline check, `suite check` runs the coverage command and fails when
+no total is found, the total is below `coverageMin`, or the command was killed or could not run
+(exit 126 or 127). Other non-zero exits are ignored, since tests that already failed at the
+baseline make many coverage tools exit non-zero. The total comes from the first output line that
+is one of these rows, each starting the line after optional `#`, spaces, `|` or `-`:
+
+- `All files | 85.5 | ...` (any case): the first cell after it. This is the istanbul, nyc, c8 and
+  jest table and `node --test --experimental-test-coverage` (`# all files | 92.31 | ...`).
+- `TOTAL ... 92%`: the percentage at the end of the line (coverage.py).
+- `Statements : 85.5% ...`: the istanbul text summary.
+
+The value must be 0 to 100. A label inside a test name or a file name never counts, and a number
+with no `%` counts only in the `All files` cell. For other tools, wrap the command so it prints
+such a row.
 
 ## Templates
 

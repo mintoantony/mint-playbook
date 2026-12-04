@@ -70,6 +70,11 @@ test('strict: red, then green with the same test, passes task check', () => {
     assert.strictEqual(run(s.wt, 'proof').code, 0);
     const c = run(s.d, 'task', 'check', 'T1');
     assert.strictEqual(c.code, 0, c.err);
+    assert.strictEqual(run(s.d, 'progress').code, 0);
+    const md = fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'f', 'progress.md'), 'utf8');
+    assert.match(md, /\| red \(UTC\) \| green \(UTC\) \|/);
+    assert.match(md, /\| T1 \| One \|.*\| \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \| \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \|/);
+    assert.match(md, /\| T0 \| Boot \|.*\| - \| - \|/);
     const a = JSON.parse(fs.readFileSync(path.join(s.wt, '.playbook', 'active-task.json'), 'utf8'));
     assert.strictEqual(a.tdd, 'strict');
     assert.strictEqual(a.proofs[0].red, true);
@@ -156,4 +161,43 @@ test('review fixes: a missing or directory test never matches; paths stay inside
   for (const bad of ['../x.test.js', '/abs/x.test.js', 'C:/x.test.js', ['test', 'a.test.js'].join(String.fromCharCode(92))]) {
     assert.match(tasks.validate([B, T({ tests: [bad] })], [], { tdd: 'strict' }).map((e) => e.msg).join('\n'), /relative path with forward slashes/, bad);
   }
+});
+
+test('H3 in strict: implementation edits wait for a red run; tests are free', () => {
+  const guards = require('../lib/guards');
+  const a = { id: 'T1', kind: 'task', tdd: 'strict', owns: ['src/**', 'test/one.test.js'], shared: ['docs/x.md'], tests: ['test/one.test.js'], proofs: [] };
+  const edit = (p, t = a) => guards.decideTestEdit({ relWt: p, activeTask: t });
+  assert.strictEqual(edit('test/one.test.js'), null);
+  assert.strictEqual(edit('TEST\\One.test.js'), null);
+  assert.match(edit('src/one.js'), /write the tests first \(tdd strict\).*proof --red/);
+  assert.match(edit('docs/x.md'), /write the tests first/);
+  assert.strictEqual(edit('other/x.js'), null, 'outside owns is left to H2');
+  assert.match(edit('src/one.js', { ...a, proofs: [{ exit: 0 }] }), /write the tests first/, 'a green run is not a red run');
+  assert.strictEqual(edit('src/one.js', { ...a, proofs: [{ exit: 1, red: true }] }), null);
+  for (const tdd of ['bugfix', 'off']) assert.strictEqual(edit('src/one.js', { ...a, tdd }), null, tdd);
+  assert.strictEqual(edit('src/one.js', { ...a, tests: [] }), null, 'a task with no named tests is not held');
+});
+
+test('tasks coverage: maps each requirement to tests; an untested one fails in strict only', () => {
+  const s = setup();
+  try {
+    const dir = path.join(s.d, 'docs', 'playbook', 'f');
+    fs.writeFileSync(path.join(dir, 'spec.md'), '- R1 thing\n- R2 other\n- R3 third\n');
+    fs.writeFileSync(path.join(dir, 'tasks.md'), TASKS().replace('  depends_on: [T0]\n', '  covers: [R1, R2]\n  depends_on: [T0]\n').replace('  covers: [R1]\n', '  covers: [R2, R3]\n'));
+    let r = run(s.d, 'tasks', 'coverage');
+    assert.strictEqual(r.code, 1);
+    assert.match(r.out, /^R1: T1 -> test\/one\.test\.js$/m);
+    assert.match(r.out, /^R2: T0, T1 -> test\/one\.test\.js$/m);
+    assert.match(r.out, /^R3: T0 -> untested$/m);
+    assert.match(r.out, /coverage: 2 of 3 requirements have a test; untested: R3/);
+    assert.match(r.err, /requirement R3 has no test \(tdd strict\)/);
+    r = run(s.d, 'tasks', 'coverage', '--json');
+    const j = JSON.parse(r.out);
+    assert.deepStrictEqual(j.untested, ['R3']);
+    assert.deepStrictEqual(j.requirements[0], { id: 'R1', tasks: ['T1'], tests: ['test/one.test.js'] });
+    assert.strictEqual(run(s.d, 'config', 'set', 'tdd', 'bugfix').code, 0);
+    r = run(s.d, 'tasks', 'coverage');
+    assert.strictEqual(r.code, 0, 'outside strict an untested requirement is reported, not an error');
+    assert.match(r.out, /untested: R3/);
+  } finally { s.done(); }
 });

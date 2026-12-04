@@ -176,3 +176,107 @@ test('cli: stale testReport is deleted before the run', () => setup((d) => {
   assert.strictEqual(run(d, 'suite', 'check').code, 1);
   assert.strictEqual(fs.existsSync(path.join(d, 'rep.xml')), false);
 }));
+
+test('parseCoverage: istanbul, c8, node --test, coverage.py; null when absent', () => {
+  assert.strictEqual(suite.parseCoverage('File | % Stmts\nAll files |   85.5 |   70 | 100\n'), 85.5);
+  assert.strictEqual(suite.parseCoverage('Statements   : 91.2% ( 100/117 )\nBranches : 50%\n'), 91.2);
+  assert.strictEqual(suite.parseCoverage('# all files | 92.31 | 80.00 | 100.00 |\n'), 92.31);
+  assert.strictEqual(suite.parseCoverage('Name Stmts Miss Cover\nTOTAL   120   10   92%\n'), 92);
+  assert.strictEqual(suite.parseCoverage('All files | 10\nAll files | 60\n'), 10, 'the first total row wins');
+  assert.strictEqual(suite.parseCoverage('ok 1 - a\n'), null);
+  assert.strictEqual(suite.parseCoverage('TOTAL\n'), null);
+});
+
+test('parseCoverage: a label inside a test or file name, or a bare number, never counts', () => {
+  assert.strictEqual(suite.parseCoverage('All files | 40 |\nsrc/statements.js | 95 |\n'), 40);
+  assert.strictEqual(suite.parseCoverage(' totals.js | 95 | 90 |\n'), null);
+  assert.strictEqual(suite.parseCoverage('Total tests: 150\n'), null);
+  assert.strictEqual(suite.parseCoverage('ok 3 - sums the total 100%\n'), null);
+  assert.strictEqual(suite.parseCoverage('Tests:       3 passed, 3 total\n'), null);
+  assert.strictEqual(suite.parseCoverage('All files | 150 |\n'), null, 'over 100 is not a percentage');
+  assert.strictEqual(suite.parseCoverage('TOTAL   120   10   92\n'), null, 'coverage.py total needs a percent sign');
+  assert.strictEqual(suite.parseCoverage('Statements : 85\n'), null, 'text-summary needs a percent sign');
+});
+
+test('parseCoverage: real-looking reports with per-file rows after the total', () => {
+  const istanbul = [
+    '----------------|---------|----------|---------|---------|-------------------',
+    'File            | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s ',
+    '----------------|---------|----------|---------|---------|-------------------',
+    'All files       |   81.25 |    66.66 |     100 |   81.25 |                   ',
+    ' src            |   81.25 |    66.66 |     100 |   81.25 |                   ',
+    '  statements.js |      95 |      100 |     100 |      95 | 12                ',
+    '  totals.js     |    97.5 |       50 |     100 |    97.5 | 3-4               ',
+    '----------------|---------|----------|---------|---------|-------------------',
+  ].join('\n');
+  assert.strictEqual(suite.parseCoverage(istanbul), 81.25, 'nyc / c8 text reporter');
+  const jest = ['PASS test/a.test.js', istanbul, 'Test Suites: 1 passed, 1 total', 'Tests:       4 passed, 4 total', 'Time:        0.5 s'].join('\n');
+  assert.strictEqual(suite.parseCoverage(jest), 81.25, 'jest --coverage');
+  const summary = [
+    '=============================== Coverage summary ===============================',
+    'Statements   : 77.7% ( 7/9 )',
+    'Branches     : 50% ( 1/2 )',
+    'Functions    : 100% ( 2/2 )',
+    'Lines        : 77.7% ( 7/9 )',
+    '================================================================================',
+  ].join('\n');
+  assert.strictEqual(suite.parseCoverage(summary), 77.7, 'text-summary');
+  const node = [
+    'ok 1 - totals add up',
+    '# tests 1',
+    '# start of coverage report',
+    '# ---------------------------------------------------------------',
+    '# file          | line % | branch % | funcs % | uncovered lines',
+    '# ---------------------------------------------------------------',
+    '# src',
+    '#  statements.js |  95.00 |   100.00 |  100.00 | 12',
+    '#  totals.js     | 100.00 |    50.00 |  100.00 | ',
+    '# ---------------------------------------------------------------',
+    '# all files      |  96.43 |    75.00 |  100.00 |',
+    '# ---------------------------------------------------------------',
+    '# end of coverage report',
+  ].join('\n');
+  assert.strictEqual(suite.parseCoverage(node), 96.43, 'node --test --experimental-test-coverage');
+  const py = [
+    'Name                Stmts   Miss  Cover',
+    '---------------------------------------',
+    'pkg/statements.py      20      1    95%',
+    'pkg/totals.py          40     10    75%',
+    '---------------------------------------',
+    'TOTAL                  60     11    82%',
+  ].join('\n');
+  assert.strictEqual(suite.parseCoverage(py), 82, 'coverage.py report');
+});
+
+test('cli: coverage gate fails suite check below coverageMin; config validates the keys', () => setup((d) => {
+  setCfg(d, { test: 'node -e "console.log(\'ok 1 - a\')"' });
+  assert.strictEqual(run(d, 'suite', 'baseline').code, 0);
+  assert.strictEqual(run(d, 'config', 'set', 'coverageMin', '101').code, 1);
+  assert.strictEqual(run(d, 'config', 'set', 'coverageMin', 'x').code, 1);
+  assert.strictEqual(run(d, 'config', 'set', 'coverageMin', '80').code, 0);
+  assert.strictEqual(run(d, 'config', 'set', 'coverage', 'node -e "console.log(\'All files | 75.5 | 1\')"').code, 0);
+  let c = run(d, 'suite', 'check');
+  assert.strictEqual(c.code, 1);
+  assert.match(c.out, /suite: coverage 75\.5% is below the minimum 80%/);
+  assert.strictEqual(run(d, 'config', 'set', 'coverageMin', '75').code, 0);
+  c = run(d, 'suite', 'check');
+  assert.strictEqual(c.code, 0, c.out);
+  assert.match(c.out, /coverage: 75\.5% \(minimum 75%\)/);
+  run(d, 'config', 'set', 'coverage', 'node -e "console.log(1)"');
+  assert.match(run(d, 'suite', 'check').out, /suite: coverage: no total percentage found/);
+  assert.strictEqual(run(d, 'config', 'set', 'coverage', 'null').code, 0);
+  assert.match(run(d, 'suite', 'check').out, /suite: ok/);
+}));
+
+test('cli: a coverage command that could not run fails the gate, whatever it printed', () => setup((d) => {
+  setCfg(d, { test: 'node -e "console.log(\'ok 1 - a\')"' });
+  assert.strictEqual(run(d, 'suite', 'baseline').code, 0);
+  for (const code of [126, 127]) {
+    setCfg(d, { coverage: `node -e "console.log('All files | 99 |'); process.exit(${code})"` });
+    const c = run(d, 'suite', 'check');
+    assert.strictEqual(c.code, 1, String(code));
+    assert.match(c.out, new RegExp(`suite: coverage command could not run \\(exit ${code}\\)`));
+  }
+  setCfg(d, { coverage: 'node -e "console.log(\'All files | 99 |\'); process.exit(1)"' });
+  assert.strictEqual(run(d, 'suite', 'check').code, 0, 'a test-failure exit alone is not a crash');
+}));
