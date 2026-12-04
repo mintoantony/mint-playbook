@@ -28,11 +28,13 @@ function repo(policyText = POLICY) {
   g('update-ref', 'refs/remotes/origin/main', 'HEAD'); // as if fetched from the shared remote
   return { d, g };
 }
+// fetch: the test repositories have no remote, so origin/main is set by hand and the fetch is stubbed.
+let fetchStub = () => null;
 function run(cwd, ...argv) {
   let out = '';
   let err = '';
   const code = main(['node', 'playbook', ...argv], {
-    cwd, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
+    cwd, fetch: (...a) => fetchStub(...a), stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
   });
   return { code, out, err };
 }
@@ -241,6 +243,47 @@ test('a configured MCP server does not block policy approval of other gates', ()
   run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
   const c = run(r.d, 'approve-by-policy', 'intent');
   assert.strictEqual(c.code, 0, c.err);
+}));
+
+test('approve-by-policy fetches the remote default branch first; a failed fetch refuses (#57)', () => withIntent((r) => {
+  run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
+  const seen = [];
+  try {
+    fetchStub = (root, base, remote) => { seen.push(`${remote}/${base}`); return 'Could not resolve host'; };
+    const c = run(r.d, 'approve-by-policy', 'intent');
+    assert.match(c.err, /not approved by policy: git fetch origin main failed \(Could not resolve host\); the policy at the remote tip may be stale/);
+    assert.deepStrictEqual(seen, ['origin/main']);
+    assert.strictEqual(stateOf(r.d).features.x.gates.intent.status, 'awaiting-approval');
+    // The real fetch (the PR loop's, hooks off): this repository has no origin remote, so it fails closed.
+    fetchStub = (...a) => require('../lib/pr-loop').fetchBase(...a);
+    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /git fetch origin main failed/);
+    fetchStub = () => null;
+    assert.strictEqual(run(r.d, 'approve-by-policy', 'intent').code, 0);
+  } finally { fetchStub = () => null; }
+}));
+
+test('approve-by-policy reads the tip policy as fetched: a tightened remote policy applies (#57)', () => withIntent((r) => {
+  run(r.d, 'record-verdict', 'intent', '--file', report(r, CLEAN));
+  const bare = `${r.d}-origin.git`;
+  const work = `${r.d}-wt`;
+  const g = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: 'ignore' });
+  try {
+    g(r.d, 'clone', '-q', '--bare', r.d, bare);
+    g(r.d, 'remote', 'add', 'origin', bare);
+    g(r.d, 'clone', '-q', bare, work);
+    g(work, 'config', 'user.email', 't@t');
+    g(work, 'config', 'user.name', 't');
+    fs.writeFileSync(path.join(work, 'playbook-policy.yaml'), '- tier: L0\n  policy: [release]\n');
+    g(work, 'commit', '-q', '-am', 'tighten');
+    g(work, 'push', '-q', 'origin', 'main');
+    fetchStub = (...a) => require('../lib/pr-loop').fetchBase(...a);
+    // origin/main here is still the old tip; only the fetch brings the tighter policy in.
+    assert.match(run(r.d, 'approve-by-policy', 'intent').err, /\(at the tip of the remote default branch\): the policy leaves intent to a person/);
+  } finally {
+    fetchStub = () => null;
+    fs.rmSync(bare, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 }));
 
 test('H1 denies approve-by-policy and record-verdict through the shell', () => {

@@ -76,7 +76,7 @@ function stubGh(sha, o = {}) {
     if (a.startsWith('pr merge')) return { code: o.merge === false ? 1 : 0, out: '', err: o.merge === false ? 'head commit changed' : '' };
     return { code: 1, out: '', err: `unexpected gh ${a}` };
   };
-  return { calls, exec };
+  return { calls, exec, repo: 'repo' in o ? o.repo : 'github.com/o/r' };
 }
 
 // fetch: the test repositories have no remote, so origin/main is set by hand and the fetch is stubbed.
@@ -339,7 +339,7 @@ test('a merged PR marks the feature done, also when it was parked; a closed one 
 test('gh missing: the step waits, parks nothing and merges nothing', () => {
   const s = setup();
   try {
-    const gh = { calls: [], exec: (a) => { gh.calls.push(a); return { code: null, out: '', err: 'gh is not installed' }; } };
+    const gh = { calls: [], repo: 'github.com/o/r', exec: (a) => { gh.calls.push(a); return { code: null, out: '', err: 'gh is not installed' }; } };
     const r = runStep(s, gh);
     assert.deepStrictEqual([r.res, r.merges.length, s.feat().parked], ['wait', 0, undefined]);
   } finally { s.done(); }
@@ -726,4 +726,122 @@ test('publish --state refuses a truncated archive, a backslash name, and a write
     fs.rmSync(outside, { recursive: true, force: true });
     s.done();
   }
+});
+// ---- #57: PR loop follow-ups ----
+
+test('repoOf reads https, ssh and scp remote URLs; anything else is null', () => {
+  for (const [url, want] of [
+    ['https://github.com/O/R.git', 'github.com/o/r'],
+    ['https://github.com/o/r', 'github.com/o/r'],
+    ['https://user@github.com:443/o/r.git/', 'github.com/o/r'],
+    ['ssh://git@github.com/o/r.git', 'github.com/o/r'],
+    ['ssh://git@ghe.example.com:2222/team/my.repo.git', 'ghe.example.com/team/my.repo'],
+    ['git@github.com:o/r.git', 'github.com/o/r'],
+    ['github.com:o/r', 'github.com/o/r'],
+    ['git@github.com:o/r.git\n', 'github.com/o/r'],
+  ]) assert.strictEqual(prLoop.repoOf(url), want, url);
+  for (const url of ['/tmp/origin.git', 'C:/x/origin.git', 'C:\\x\\origin.git', 'file:///tmp/o/r.git', 'https://github.com/o', 'https://github.com/o/r/extra', '', null]) {
+    assert.strictEqual(prLoop.repoOf(url), null, String(url));
+  }
+});
+
+test('remoteRepo reads the configured remote; gh is pinned to it through GH_REPO', () => {
+  const s = setup();
+  try {
+    assert.strictEqual(prLoop.remoteRepo(s.d), null, 'no origin remote');
+    execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:o/r.git'], { cwd: s.d });
+    execFileSync('git', ['remote', 'add', 'upstream', 'https://github.com/up/r.git'], { cwd: s.d });
+    assert.strictEqual(prLoop.remoteRepo(s.d), 'github.com/o/r');
+    main(['node', 'playbook', 'config', 'set', 'remote', 'upstream'], { cwd: s.d, stdout: { write: () => {} }, stderr: { write: () => {} } });
+    assert.strictEqual(prLoop.remoteRepo(s.d), 'github.com/up/r');
+    assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'github-pr.js'), 'utf8'), /GH_REPO: repo/);
+  } finally { s.done(); }
+});
+
+test('a remote whose repository cannot be read parks; so does a PR from another repository', () => {
+  const s = setup();
+  try {
+    const gh = stubGh(s.sha, { repo: null });
+    const r = runStep(s, gh);
+    assert.deepStrictEqual([r.res, gh.calls.length], ['parked', 0], 'no gh call without a repository');
+    assert.match(s.feat().parked.reason, /The GitHub repository of remote origin could not be read from its URL/);
+  } finally { s.done(); }
+  const r = blocked({}, { repo: 'github.com/fork/r' }, /PR #9 is in github\.com\/o\/r, not in github\.com\/fork\/r, the repository of remote origin/);
+  assert.strictEqual(r.statuses.length, 0);
+  blocked({}, { view: { url: 'https://example.com/x' } }, /in an unknown repository/);
+  // A merged PR in another repository does not end the feature.
+  blocked({}, { repo: 'github.com/fork/r', view: { state: 'MERGED' } }, /not in github\.com\/fork\/r/);
+});
+
+test('publish does nothing on GitHub when the remote\'s repository cannot be read', () => {
+  const s = setup();
+  const o = withRemote(s, { pushBranch: false });
+  try {
+    const gh = stubGh(s.sha, { repo: null });
+    const r = publish(s, gh, { pr: [{ slug: 'x', sha: s.sha, status: 'failure', description: 'x' }, { slug: 'x', sha: s.sha, merge: { number: 9 } }] });
+    assert.strictEqual(r.rc, 1);
+    assert.match(r.out, /the GitHub repository of remote origin could not be read/);
+    assert.deepStrictEqual([gh.calls.length, o.remoteHead()], [0, null], 'no gh call, nothing pushed');
+  } finally { o.done(); s.done(); }
+});
+
+test('a check pending past prPendingHours (default 24) parks with a reason', () => {
+  const pending = { checks: [{ name: 'test', bucket: 'pending' }] };
+  const s = setup();
+  try {
+    let t = Date.parse('2026-12-04T10:00:00Z');
+    assert.strictEqual(runStep(s, stubGh(s.sha, pending), () => t).res, 'wait');
+    assert.strictEqual(s.feat().prSeen.sha, s.sha, 'first seen, in the runner state');
+    t += 23 * 3600000;
+    assert.strictEqual(runStep(s, stubGh(s.sha, pending), () => t).res, 'wait');
+    t += 2 * 3600000;
+    const r = runStep(s, stubGh(s.sha, pending), () => t);
+    assert.deepStrictEqual([r.res, r.merges.length], ['parked', 0]);
+    assert.match(s.feat().parked.reason, /CI on PR #9 has been pending for more than 24 h \(since 2026-12-04T10:00:00\.000Z\)/);
+    assert.ok(r.statuses[0].includes('state=failure'));
+  } finally { s.done(); }
+  const s2 = setup();
+  try {
+    assert.strictEqual(main(['node', 'playbook', 'config', 'set', 'prPendingHours', '2'], { cwd: s2.d, stdout: { write: () => {} }, stderr: { write: () => {} } }), 0);
+    let t = Date.parse('2026-12-04T10:00:00Z');
+    runStep(s2, stubGh(s2.sha, pending), () => t);
+    t += 3 * 3600000;
+    assert.strictEqual(runStep(s2, stubGh(s2.sha, pending), () => t).res, 'parked');
+    assert.match(s2.feat().parked.reason, /more than 2 h/);
+    let err = '';
+    assert.strictEqual(main(['node', 'playbook', 'config', 'set', 'prPendingHours', '0'], { cwd: s2.d, stdout: { write: () => {} }, stderr: { write: (x) => { err += x; } } }), 1);
+    assert.match(err, /prPendingHours must be a number of hours > 0/);
+  } finally { s2.done(); }
+});
+
+test('resume --done ends a feature parked in the PR loop, records who and why, and only a person can run it', () => {
+  const s = setup();
+  const cli = (...a) => { let out = ''; let err = ''; const code = main(['node', 'playbook', ...a], { cwd: s.d, stdout: { write: (x) => { out += x; } }, stderr: { write: (x) => { err += x; } } }); return { code, out, err }; };
+  try {
+    assert.match(cli('resume', '--feature', 'x', '--done', 'merged').err, /x is not parked/);
+    park(s.d, 'x', { action: 'pr-loop', gate: null }, 'PR #9 has base release/1');
+    assert.match(cli('resume', '--feature', 'x', '--done').err, /usage: resume \[--feature <slug>\] --done <why it is done/);
+    const c = cli('resume', '--feature', 'x', '--done', 'merged', 'into', 'release/1', 'by', 'hand');
+    assert.strictEqual(c.code, 0, c.err);
+    const f = s.feat();
+    assert.deepStrictEqual([f.parked, f.pr.state, f.pr.by, f.pr.reason], [null, 'merged', 'human', 'merged into release/1 by hand']);
+    assert.strictEqual(prLoop.inPrPhase(f), false, 'the PR loop no longer reads it');
+    const rec = evidence.read(s.d, 'x').pop();
+    assert.deepStrictEqual([rec.type, rec.by, rec.who, rec.reason], ['done', 'human', 't t@t', 'merged into release/1 by hand']);
+    assert.deepStrictEqual(evidence.verify(s.d, 'x', f), []);
+    assert.match(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'questions.md'), 'utf8'), /marked done by a person \(t t@t\)\n\nmerged into release\/1 by hand/);
+  } finally { s.done(); }
+  // A feature parked before its PR (a gate, the build) is not ended this way.
+  const s2 = setup();
+  try {
+    state.update(s2.d, (st) => { st.features.x.gates.release.status = 'awaiting-approval'; });
+    park(s2.d, 'x', { action: 'await-approval', gate: 'release' }, 'a person approves');
+    let err = '';
+    assert.strictEqual(main(['node', 'playbook', 'resume', '--feature', 'x', '--done', 'x'], { cwd: s2.d, stdout: { write: () => {} }, stderr: { write: (x) => { err += x; } } }), 1);
+    assert.match(err, /x is not in the PR loop/);
+  } finally { s2.done(); }
+  // Headless agents cannot run it: the relay refuses resume, and H1 denies it through the shell.
+  assert.match(require('../lib/relay').refusal(['resume', '--done', 'x']), /not a headless agent/);
+  const guards = require('../lib/guards');
+  assert.strictEqual(guards.decideApprovalCommand('node bin/playbook.js resume --feature x --done merged'), guards.DENY_REASON);
 });

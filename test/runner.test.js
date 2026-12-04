@@ -496,7 +496,7 @@ test('the PR loop: a released feature the runner worked on is kept until its PR 
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   const tip = git('rev-parse', 'playbook/x');
   const calls = [];
-  const gh = { exec: (a) => { calls.push(a.join(' ')); return { code: 0, out: JSON.stringify({ number: 9, url: 'https://github.com/o/r/pull/9', state: 'MERGED', baseRefName: 'main', isCrossRepository: false, headRefOid: tip }), err: '' }; } };
+  const gh = { repo: 'github.com/o/r', exec: (a) => { calls.push(a.join(' ')); return { code: 0, out: JSON.stringify({ number: 9, url: 'https://github.com/o/r/pull/9', state: 'MERGED', baseRefName: 'main', isCrossRepository: false, headRefOid: tip }), err: '' }; } };
   let out = '';
   const rc = await main(['node', 'playbook', 'run', '--once'], { ...s.ctx, gh, stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} } });
   assert.strictEqual(rc, 0);
