@@ -68,7 +68,7 @@ Run `playbook.js next --json`. It prints `{feature, stage, gate, action, doc, re
 | `build` | Run the `mint-playbook:run-tasks` skill. `build` with a `reason` means the user rejected the review and fix tasks for the reason are open: repeat the reason in one line first. |
 | `write-review` | Run the `mint-playbook:pr-review` skill. |
 | `write-release` | Run the `mint-playbook:release-gate` skill. |
-| `done` | When `playbook.js status --json` shows the `release` gate `approved` and `gh pr view playbook/<slug> --json url` finds no pull request (or gh is unavailable), run section 3 of the `mint-playbook:release-gate` skill: it checks the remote and gh login, asks one question, then pushes and opens the PR (or reports the local branch). Then tell the user the feature is finished, with the branch or PR link. Offer `/mint-playbook:playbook "<next idea>"` for the next one. **Stop.** |
+| `done` | When `playbook.js status --json` shows the `release` gate `approved` and `gh pr view playbook/<slug> --json url` finds no pull request (or gh is unavailable), run section 3 of the `mint-playbook:release-gate` skill: it checks the remote and gh login, asks one question, then pushes and opens the PR (or reports the local branch). With a PR, run its section 4 too: wait for CI and offer fix tasks for failures and review comments. Then tell the user the feature is finished, with the branch or PR link. Offer `/mint-playbook:playbook "<next idea>"` for the next one. **Stop.** |
 
 Each document skill ends by requesting its gate, so the next `next` returns `await-approval`. A `write-*` action whose `doc` already exists means the gate was reopened or went stale: the step skill revises that document instead of starting fresh.
 

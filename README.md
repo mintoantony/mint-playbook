@@ -716,6 +716,36 @@ behind it: GitHub (#4), JIRA (#5) and more (#6).
 - **Credentials** come only from the environment or the adapter's own login (`gh auth`, an
   Atlassian MCP). They are never written to the repository or to `.playbook/`.
 
+### GitHub pull requests
+
+After the release gate, the `release-gate` skill opens the pull request and follows it up with
+these commands. They use the `gh` CLI and its login.
+
+- **`pr body`** prints `release-notes.md`, then a `Closes #n` line for each requirement issue
+  in `.playbook/tracker.json` and for the queue issue the feature came from. Merging the PR closes
+  them. Task issues are closed as each task is done.
+- **Task commits** carry a `Refs #n` body line when the task has an issue (`task message` prints
+  it; squash merges add it too). The subject is unchanged.
+- **`pr checks [--wait <min>]`** reads the PR's checks and polls until none is pending, for at
+  most the given minutes (capped at 120). Each failing or cancelled check is proposed as a fix task
+  `F<n>`, and the command exits 1, also when other checks are still running: the release is not
+  finished while CI fails. Exit 2 means checks are still running at the deadline and none has
+  failed yet; exit 0 means CI passed or reported no checks.
+- **`pr comments`** reads the PR's unresolved review threads (GraphQL `reviewThreads`). Only
+  comments whose author is the repository's OWNER or a COLLABORATOR count. An organisation MEMBER
+  does not, since a member may have no write access to the repository. Every other
+  comment is printed as `untrusted, skipped` and never used, since it is untrusted input. Resolved
+  threads are skipped. Each counted thread is proposed as a fix task that owns the commented file.
+- **Proposals are only printed.** A person adds them with `--add`, which needs `--proof <cmd>`
+  (or `config test`), and `--owns <files>` where the proposal names none. Proposals that are
+  already open fix tasks are not added again. `--json` prints the result for scripts.
+- Fix tasks added after the release send `next` back to `build`; when they are done, the release
+  goes on to push and CI again.
+- **Without gh.** If `gh` is missing or logged out, `pr checks` and `pr comments` print a warning
+  and exit 0. The feature still finishes on its local branch.
+- A headless agent cannot run `pr`: the runner refuses it, since it would use the person's `gh`
+  login outside the sandbox.
+
 ## Configuration
 
 Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values are stored in
