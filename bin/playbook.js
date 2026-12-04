@@ -35,7 +35,7 @@ const USAGE = [
   '  evidence verify [--anchor <seq hash>] | head | show | summary | export',
   '  policy check   preflight [--settings <file>] [--json]',
   '  metrics [--since <date>] [--json] | metrics baseline [--since <date>]',
-  '  run [--once|--loop] [--max-cost <usd>] [--settings <file>] [--no-publish]   resume <answer...>   queue [list]',
+  '  run [--once|--loop] [--max-cost <usd>] [--settings <file>] [--no-publish]   resume [--done] <answer...>   queue [list]',
   '  publish   (GitHub Actions: the writes a run --no-publish left, re-checked)',
   '  queue add --title <t> --kind <kind> [--tier L0-L3] [--human] [--body-file <f>]   deps [--queue]',
   '  tracker sync [--dry-run] | tracker pending | tracker pr <url>',
@@ -57,6 +57,7 @@ function main(argv, ctx = {}) {
     srt: ctx.srt, // test seam: the srt command for run
     npm: ctx.npm, // test seam: npm for deps
     gh: ctx.gh, // test seam: { exec, sleep, now, pollMs } for pr
+    fetch: ctx.fetch, // test seam: approve-by-policy's fetch of the remote default branch
   };
   const cmd = argv[2];
   if (!cmd || !Object.prototype.hasOwnProperty.call(COMMANDS, cmd)) {

@@ -187,8 +187,9 @@ nothing auto-merges.** An invalid file counts as no file until it is fixed.
      meets `origin/HEAD` (or `origin/main` or `origin/master`), allows the gate at the feature's
      tier, and so does the policy at the current tip of that branch (a policy tightened
      after the feature started applies at once). A policy committed only locally, on the feature branch or before `feature new`,
-     never grants anything. With no remote default branch, every gate is a person's. The
-     runner fetches before it approves, so the remote-tracking refs are fresh;
+     never grants anything. With no remote default branch, every gate is a person's.
+     `approve-by-policy` fetches that branch first (hooks off, as the PR loop does), so the
+     remote-tracking ref is fresh, and refuses when the fetch fails;
    - every verdict the gate needs is clean, for this exact document and, for code gates, the
      current branch tip:
      - `review` needs both the code reviewer's and the security reviewer's verdicts;
@@ -458,7 +459,8 @@ the playbook with no person in the session. It never waits for input:
   `status` shows it.
 - **Resuming.** A person answers with `approve`, `reject` or `reopen` on the gate, or with
   `playbook.js resume [--feature <slug>] <answer>`. The answer goes into `questions.md`, and the
-  next stage is told to read it. Agents are denied `resume`.
+  next stage is told to read it. Agents are denied `resume`. For a feature parked in the PR loop,
+  `resume --done <why>` ends it instead (see [The PR loop](#the-pr-loop)).
 - **Without flags,** it runs one step; `--once` says so explicitly. With `--loop`, it keeps going
   until every feature is done or parked, the cost cap is reached, or `.playbook/STOP` is set.
 
@@ -920,16 +922,27 @@ After the release, `run` keeps each feature it worked on until its pull request 
 feature is parked (L3-11). Each run reads every such PR once, in the runner process; no agent
 stage takes part. A step:
 
-1. Reads the PR (`gh pr view`). The PR must come from this repository (not a fork) and target the
+1. Reads the PR (`gh pr view`). Every gh call of the PR loop and of `publish` is pinned to the
+   GitHub repository of the configured `remote` (`GH_REPO`, read from the remote's https, ssh or
+   scp URL), not to gh's own default repository, so the PR, its checks and the policy come from
+   one repository. A remote URL that is none of those forms parks the feature, and so does a PR
+   whose URL is in another repository. The PR must come from this repository (not a fork) and target the
    remote default branch, the branch the policy is read from; otherwise the feature parks. Merged:
    the feature is done, but only when the merged head is the feature branch's tip, so an old PR
    from a reused branch name does not count. This also clears a park, so a PR a person merged
-   ends the loop. Closed without a merge, or no PR: the feature parks.
+   ends the loop. Closed without a merge, or no PR: the feature parks. A PR a person merged
+   somewhere else (another base branch, for example) leaves the feature parked; a person ends it
+   with `resume --feature <slug> --done <why...>`. It works only on a feature parked in the PR
+   loop, records who (git `user.name` and `user.email`) and why in the evidence ledger (a `done`
+   record) and in `questions.md`, and, like `resume`, is refused through the relay and denied to
+   agents by H1.
 2. Parks when the PR head is not the local feature branch. The runner neither pushes nor pulls,
    so fix commits built after the release are pushed by a person (`git push`), who then resumes.
-3. Reads CI (`pr checks`, no wait). Still running: it moves on and checks again next run. No
-   checks reported: it waits 10 minutes from when it first saw that head, then counts it as not
-   green. A check with an unknown result is never green.
+3. Reads CI (`pr checks`, no wait). Still running: it moves on and checks again next run, for up
+   to `prPendingHours` (default 24) from when it first saw that head without a result; then the
+   feature parks with the reason and a `playbook/policy` failure. No checks reported: it waits 10
+   minutes from when it first saw that head, then counts it as not green. A check with an unknown
+   result is never green.
 4. Reads review threads (`pr comments`). Only OWNER and COLLABORATOR comments count. More than
    100 threads, or 50 comments in a thread, cannot all be read, so the feature parks.
 5. Recomputes the risk tier from the local diff and the PR's own file list (`gh pr diff`).
@@ -1103,7 +1116,8 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
 | `commitStyle` | `conventional` | `conventional` (`feat(<slug>): <id> <title>`) or `plain` (`<id> <title>`) for builder commits. |
 | `commitTemplate` | none | Builder commit message with `{type}`, `{slug}`, `{id}` (required) and `{title}`. Wins over `commitStyle`. `null` clears it. |
 | `mergeStrategy` | `merge` | How task branches go into the feature branch: `merge`, `squash` or `rebase`. `sync` rebases with `rebase` and merges otherwise. |
-| `remote` | `origin` | The remote whose default branch policy approvals read and that pull requests target. `null` clears it. |
+| `remote` | `origin` | The remote whose default branch policy approvals read and that pull requests target. `approve-by-policy` and the PR loop fetch that branch first, and refuse when the fetch fails. The PR loop and `publish` pin gh to its GitHub repository. `null` clears it. |
+| `prPendingHours` | `24` | How long the PR loop waits on checks that stay pending on one PR head before it parks the feature. `null` clears it. |
 | `pushRemote` | `remote` | Where the release skill pushes the feature branch; set it to your fork's remote. `null` clears it. |
 | `changelog` | `false` | `true`: `release` prepends a `CHANGELOG.md` entry and commits it. |
 | `releaseTag` | `false` | `true`: `release` creates the annotated tag `v<version>` (never pushed). |
