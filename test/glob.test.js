@@ -25,3 +25,9 @@ test('matchAny', () => {
   assert.strictEqual(glob.matchAny(['a/*'], 'b/c'), false);
   assert.strictEqual(glob.matchAny([], 'x'), false);
 });
+
+test('Windows and macOS file systems ignore case by default; Linux does not', () => {
+  assert.strictEqual(glob.caseInsensitiveFs('win32'), true);
+  assert.strictEqual(glob.caseInsensitiveFs('darwin'), true);
+  assert.strictEqual(glob.caseInsensitiveFs('linux'), false);
+});

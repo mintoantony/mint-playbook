@@ -409,3 +409,16 @@ test('tasks validate after a reopen: changed definitions go back to todo', () =>
     assert.strictEqual(stateOf(d).features.f.tasks.T0.status, 'done');
   } finally { clean(d); }
 });
+
+test('on macOS overlap detection sees owns that differ only in case', () => {
+  const tasksLib = require('../lib/tasks');
+  const a = { id: 'T1', owns: ['Src/Api/**'], depends_on: [] };
+  const b = { id: 'T2', owns: ['src/api/x.js'], depends_on: [] };
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    assert.strictEqual(tasksLib.conflicts(a, [a, b], {}).length, 1);
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    assert.strictEqual(tasksLib.conflicts(a, [a, b], {}).length, 0);
+  } finally { Object.defineProperty(process, 'platform', real); }
+});
