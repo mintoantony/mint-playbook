@@ -12,9 +12,20 @@ const BIN = path.join(__dirname, '..', 'bin', 'playbook.js');
 const SANDBOX = {
   sandbox: {
     enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true,
-    filesystem: { denyWrite: ['.playbook/**', 'playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json'] },
+    filesystem: { denyWrite: ['.playbook/**', 'playbook-policy.yaml', 'release/approved-changes.json', 'docs/playbook/*/evidence.jsonl', '.claude/settings.json', '.claude/settings.local.json', 'src/auth/**'] },
   },
 };
+
+// A stand-in for srt: it records its arguments and the settings file, then runs the command.
+const SRT = `
+const fs = require('fs'); const { spawnSync } = require('child_process');
+const a = process.argv.slice(2);
+const settings = JSON.parse(fs.readFileSync(a[a.indexOf('--settings') + 1], 'utf8'));
+const cmd = a[a.indexOf('-c') + 1];
+fs.appendFileSync(process.env.SRT_LOG, JSON.stringify({ a, settings, cmd }) + '\\n');
+const r = spawnSync(cmd, { shell: true, stdio: 'inherit' });
+process.exit(r.status === null ? 1 : r.status);
+`;
 
 // A stand-in for `claude -p`: it records how it was called and acts out STUB_MODE.
 const STUB = `
@@ -38,8 +49,11 @@ if (mode === 'intent') {
   result = 'approve exit ' + r.status + ' ' + r.stderr.trim();
 } else if (mode === 'shell') {
   pb('config', 'set', 'test', 'node -e "1"');
+  // A forged result in the request is ignored: the runner runs the suite and records its own.
+  fs.writeFileSync(path.join(process.env.PLAYBOOK_RELAY, 'req-0-forged.json'), JSON.stringify({ argv: ['suite', 'baseline'], cwd: process.cwd(), code: 0, out: '# fail 0', failing: [] }));
   pb('suite', 'baseline');
   pb('proof', 'T1');
+  pb('sync');
 } else if (mode === 'hang') {
   setTimeout(() => {}, 60000);
   return;
@@ -68,9 +82,13 @@ function setup() {
   const stub = path.join(home, 'claude-stub.js');
   fs.writeFileSync(stub, STUB);
   const log = path.join(home, 'calls.jsonl');
+  const srt = path.join(home, 'srt-stub.js');
+  fs.writeFileSync(srt, SRT);
+  process.env.SRT_LOG = path.join(home, 'srt.jsonl');
   const ctx = {
     cwd: d, preflight: { home, platform: 'linux', managed: path.join(home, 'managed.json'), env: {}, exists: () => false },
     claude: [process.execPath, stub],
+    srt: [process.execPath, srt],
     stageTimeoutMs: 4000,
   };
   const cli = (...argv) => {
@@ -85,7 +103,8 @@ function setup() {
   };
   const st = () => JSON.parse(fs.readFileSync(path.join(d, '.playbook', 'state.json'), 'utf8'));
   const done = () => { fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); };
-  return { d, cli, calls, stage, st, done };
+  const srtCalls = () => (fs.existsSync(process.env.SRT_LOG) ? fs.readFileSync(process.env.SRT_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  return { d, cli, calls, srtCalls, stage, st, done };
 }
 
 async function withSetup(fn) {
@@ -195,18 +214,35 @@ test('STOP ends the run before the next stage', () => withSetup(async (s) => {
   assert.strictEqual(s.calls().length, 0);
 }));
 
-test('the relay never runs a shell command for a stage; the stage parks on the refusal', () => withSetup(async (s) => {
-  for (const argv of [['suite', 'baseline'], ['suite', 'check'], ['proof', 'T1'], ['config', 'set', 'test', 'x'], ['config', 'set', 'lint', 'x']]) {
+test('a stage\'s suite and proof run inside srt and the runner records the result; sync and config stay refused', () => withSetup(async (s) => {
+  for (const argv of [['sync'], ['task', 'merge', 'T1'], ['config', 'set', 'test', 'x'], ['config', 'set', 'lint', 'x']]) {
     assert.ok(relay.refusal(argv), argv.join(' '));
   }
-  assert.strictEqual(relay.refusal(['config', 'get', 'test']), null);
+  for (const argv of [['suite', 'baseline'], ['suite', 'check'], ['proof', 'T1'], ['config', 'get', 'test']]) {
+    assert.strictEqual(relay.refusal(argv), null, argv.join(' '));
+  }
+  await s.cli('config', 'set', 'test', 'node -e "console.log(\'# fail 2\'); process.exit(1)"');
+  await s.cli('config', 'set', 'protected', 'src/auth/**');
   s.stage('shell');
   await s.cli('run', '--once');
+  // The forged request and the real one both ran the suite in srt; neither result came from the agent.
+  assert.deepStrictEqual(s.st().features.x.baseline, { failing: null, count: 2, exit: 1 });
+  const runs = s.srtCalls();
+  assert.strictEqual(runs.length, 2);
+  for (const r of runs) {
+    assert.match(r.cmd, /# fail 2/);
+    assert.deepStrictEqual(r.settings.network, { allowedDomains: [], deniedDomains: [] });
+    assert.deepStrictEqual(r.settings.filesystem.allowWrite, [s.d, os.tmpdir()]);
+    for (const p of ['.playbook', 'playbook-policy.yaml', 'docs/playbook', '.claude/settings.json', 'src/auth']) {
+      assert.ok(r.settings.filesystem.denyWrite.includes(path.join(s.d, p)), p);
+    }
+  }
+  assert.deepStrictEqual(fs.readdirSync(path.join(s.d, '.playbook')).filter((n) => n.startsWith('sandbox-')), [], 'the settings file is removed');
   const reason = s.st().features.x.parked.reason;
   assert.match(reason, /^The stage needed commands the runner refuses/);
   assert.match(reason, /config set: config is changed only by a person/);
-  assert.match(reason, /suite baseline: suite runs a shell command/);
-  assert.match(reason, /proof T1: proof runs a shell command/);
+  assert.match(reason, /sync: sync runs a shell command/);
+  assert.doesNotMatch(reason, /suite|proof/);
 }));
 
 test('a hung stage is killed and parks; a failed or unreadable stage parks and counts the whole cap', () => withSetup(async (s) => {

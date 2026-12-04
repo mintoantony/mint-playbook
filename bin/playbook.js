@@ -46,6 +46,8 @@ function main(argv, ctx = {}) {
     claude: ctx.claude, // test seam: the claude command for run
     stageTimeoutMs: ctx.stageTimeoutMs, // test seam: the stage timeout for run
     tracker: ctx.tracker, // test seam: a tracker adapter
+    sandbox: ctx.sandbox, // the runner's: suite and proof run their command inside srt
+    srt: ctx.srt, // test seam: the srt command for run
   };
   const cmd = argv[2];
   if (!cmd || !Object.prototype.hasOwnProperty.call(COMMANDS, cmd)) {

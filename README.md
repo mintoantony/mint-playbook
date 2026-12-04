@@ -246,7 +246,8 @@ The playbook follows your team's git conventions through five config keys
   `--base origin/main`. `run-tasks` offers `sync` when it finds that the base moved.
   With `rebase`, `sync` rewrites the feature branch's commits: a feature branch you already
   pushed then needs a force-push (`git push --force-with-lease`), so prefer `merge` for shared
-  branches. `sync` refuses to run in a headless stage, like `suite` and `task merge`.
+  branches. `sync` refuses to run in a headless stage, like `task merge`: git runs the
+  repository's hooks, which the agent could have written.
 - **Resume.** `playbook.js task merged <id> --branch <b>` says whether a task branch is already in
   the feature branch (merge: the branch tip is an ancestor; squash and rebase: commits with the
   task's message and the task's owned files match the branch). `run-tasks` uses it after an
@@ -501,9 +502,24 @@ these:
   }
   ```
 
+  **Tests and proofs in a headless stage.** The runner runs `suite baseline|check` and `proof`
+  for the stage and records the result itself, so the agent cannot forge it. The test or proof
+  command runs inside Claude Code's sandbox runtime, `srt`
+  (`npm install -g @anthropic-ai/sandbox-runtime`, Apache-2.0; on Linux it needs `bubblewrap`,
+  `socat` and `ripgrep`). There the command:
+  - may write only the worktree and the temp directory;
+  - cannot write `.playbook/`, the policy file, `release/approved-changes.json`,
+    `docs/playbook/`, the project's Claude settings or a `protected` path, in the main checkout
+    or the worktree;
+  - has no network, so a suite that needs the network fails there.
+
+  Without `srt`, a stage that runs the suite or a proof fails and parks.
+
   **Limits.**
   - The sandbox covers Bash only. Edit, Write and MCP tools stay with the hooks and permission
     rules.
+  - Under bubblewrap, a `protected` glob with no literal leading folder (such as `**/*.pem`) is
+    not applied to tests and proofs. srt applies it on macOS only.
   - Inside the sandbox, the agent's own `playbook.js` calls cannot write `.playbook/` either, so
     the runner (L3-8) makes those calls outside Claude.
   - **Not read by `preflight`:**

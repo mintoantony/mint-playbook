@@ -24,3 +24,29 @@ jobs:
           git config --global init.defaultBranch main
       - name: Test (no dependencies to install)
         run: npm test
+
+  # Claude Code's sandbox runtime (srt needs Node 22.12+), so test/sandbox.test.js checks the
+  # real sandbox on Linux. The plugin itself needs no dependencies; elsewhere that test skips.
+  sandbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install srt
+        run: |
+          sudo apt-get install -y bubblewrap socat ripgrep
+          # Ubuntu 24.04's AppArmor limits unprivileged user namespaces, which bubblewrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
+          # Its bwrap profile also strips capabilities from nested namespaces, which srt's
+          # seccomp helper creates. CI runner only; this changes nothing in the plugin.
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; fi
+          ls /etc/apparmor.d | grep -i -E 'bwrap|unpriv' || true
+          npm install -g @anthropic-ai/sandbox-runtime@0.0.83
+          srt -c true
+      - name: The real sandbox denies the always-deny set
+        env:
+          PLAYBOOK_REQUIRE_SRT: '1'
+        run: node --test --test-reporter=tap test/sandbox.test.js
