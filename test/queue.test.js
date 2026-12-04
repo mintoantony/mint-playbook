@@ -70,7 +70,12 @@ function fakeGh(shared, staleLabels, login = 'me', bot = false) {
     if (a === 'label') return '';
     if (a === 'api' && b === 'user') return `${login} ${bot ? 'Bot' : 'User'}\n`;
     if (a === 'api' && /\/issues\/7\/comments$/.test(b)) {
-      return shared.comments.map((c) => JSON.stringify(typeof c === 'string' ? { body: c, login: 'me', bot: false, assoc: 'NONE' } : { body: c.body, login: c.login, bot: !!c.bot, assoc: c.assoc || 'NONE' })).join('\n');
+      // What gh api --paginate --slurp prints: an array of REST pages, here two comments a page.
+      assert.deepStrictEqual(args.slice(2), ['--paginate', '--slurp']);
+      const rest = shared.comments.map((c) => (typeof c === 'string' ? { body: c, user: { login: 'me', type: 'User' }, author_association: 'NONE' } : { body: c.body, user: { login: c.login, type: c.bot ? 'Bot' : 'User' }, author_association: c.assoc || 'NONE' }));
+      const pages = [];
+      for (let i = 0; i < rest.length; i += 2) pages.push(rest.slice(i, i + 2));
+      return JSON.stringify(pages.length ? pages : [[]]);
     }
     if (a === 'issue' && b === 'list') return JSON.stringify(shared.labels.includes('in-progress') ? [] : [{ number: 7, title: 'T', body: 'B', url: 'u', labels: shared.labels.map((name) => ({ name })) }]);
     if (a === 'issue' && b === 'view') return JSON.stringify({ state: shared.state || 'OPEN', labels: (staleLabels ? [] : shared.labels).map((name) => ({ name })) });
@@ -193,6 +198,55 @@ test('github queue: a person whose login equals the app\'s slug is not the runne
   // The other way round: a person signed in as my-app does not count a bot my-app[bot]'s claim as its own.
   shared = { labels: ['agent-ready'], comments: [{ body: '<!-- playbook-claim:evil -->', login: 'my-app[bot]', bot: true, assoc: 'NONE' }] };
   assert.strictEqual(github({}, { exec: fakeGh(shared, true, 'my-app') }).queue.claim('7', 'runA'), true);
+});
+
+test('github comments: the REST pages of gh api --paginate --slurp, parsed in Node (#76)', () => {
+  const { parseComments } = require('../lib/tracker/github');
+  // Two pages as gh prints them; a body may hold "][", and a deleted account has no user.
+  const out = JSON.stringify([
+    [{ id: 1, body: 'a ][ b\n<!-- playbook-claim:runA -->', user: { login: 'me', type: 'User' }, author_association: 'OWNER' }],
+    [{ id: 2, body: 'x', user: { login: 'app[bot]', type: 'Bot' }, author_association: 'NONE' }, { id: 3, body: 'y', user: null, author_association: 'NONE' }],
+  ]);
+  assert.deepStrictEqual(parseComments(out), [
+    { body: 'a ][ b\n<!-- playbook-claim:runA -->', login: 'me', bot: false, assoc: 'OWNER' },
+    { body: 'x', login: 'app[bot]', bot: true, assoc: 'NONE' },
+    { body: 'y', login: null, bot: false, assoc: 'NONE' },
+  ]);
+  assert.deepStrictEqual(parseComments('[[]]'), []);
+  assert.throws(() => parseComments('{"message":"Not Found"}'), /no list of comment pages/);
+});
+
+test('github queue: a loser withdraws its own marker only; the winner keeps the label (#76)', () => {
+  const shared = { labels: ['agent-ready'], comments: [] };
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runA'), true);
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runB'), false);
+  assert.match(shared.comments[2], /<!-- playbook-release:runB -->/);
+  assert.ok(shared.labels.includes('in-progress'), 'the label is the winner\'s');
+  // A third runner still sees A as the holder.
+  assert.strictEqual(github({}, { exec: fakeGh(shared, true) }).queue.claim('7', 'runC'), false);
+});
+
+test('github queue: a bot that gh reports as a User loses, and withdraws its marker and label (#76)', () => {
+  const shared = { labels: ['agent-ready'], comments: [] };
+  // /user says "playbook-app User", but its comments show playbook-app[bot] of type Bot: its own marker does not count.
+  const base = fakeGh(shared, false, 'playbook-app', true);
+  const odd = (args, input) => (args[0] === 'api' && args[1] === 'user' ? 'playbook-app User\n' : base(args, input));
+  assert.strictEqual(github({}, { exec: odd }).queue.claim('7', 'runA'), false);
+  assert.match(shared.comments[1].body, /<!-- playbook-release:runA -->/);
+  assert.deepStrictEqual(shared.labels, ['agent-ready'], 'not left stuck in progress');
+  assert.strictEqual(github({}, { exec: odd }).queue.held('7'), false);
+});
+
+test('github queue held: the in-progress label or a standing claim (#76)', () => {
+  const shared = { labels: ['agent-ready'], comments: [] };
+  const A = github({}, { exec: fakeGh(shared, false) }).queue;
+  assert.strictEqual(A.held('7'), false);
+  assert.strictEqual(A.claim('7', 'runA'), true);
+  assert.strictEqual(A.held('7'), true);
+  A.finish('7');
+  assert.strictEqual(A.held('7'), false);
+  shared.state = 'OPEN'; // a person reopens it
+  assert.deepStrictEqual([A.finished('7'), A.held('7')], [false, false]);
 });
 
 test('github queue finished: true only once the claim is released and the issue closed', () => {

@@ -489,8 +489,12 @@ write state itself.
   `## <key>: <title>` heading is an item and the text under it is the item's description.
 - **Claiming.** Two runners never take the same item.
   - On GitHub, the runner adds itself as assignee, adds the `in-progress` label and posts a claim
-    comment. It then reads the issue again; the first claim since the last release wins, and the
-    other runner moves on.
+    comment. It then reads the issue again; the first claim still standing wins. A loser, or a
+    runner whose claim fails, posts `<!-- playbook-release:<runner> -->` at once, which withdraws
+    its own claim only, and drops the label and assignee only when no claim is left standing. So
+    does a runner whose own marker does not count (a bot token that gh reports as a user), so the
+    item is not left stuck. A plain `<!-- playbook-release -->` frees every claim. The comments
+    are read with `gh api --paginate --slurp`, which needs gh 2.48 or later.
   - On JIRA, the same with a visible `[playbook-claim:<runner>]` comment (JIRA shows HTML
     comments as text) and the `in-progress` label; the winner moves the issue to `inProgress`.
     A loser, or a runner whose claim fails, posts `[playbook-release:<runner>]` at once, which
@@ -516,6 +520,10 @@ write state itself.
   next run, and one that already happened changes nothing. With `--no-publish` the release goes
   into the plan and `publish` makes it; every run plans it again until a read of the tracker shows
   the item released (no `in-progress`, and the issue closed or Done), so a failed `publish` is retried.
+  The retry stops, with a note in the feature's `questions.md`, when a planned release has left
+  no claim but the issue open (a person reopened it, or the JIRA workflow has no transition to
+  Done; the runner leaves it as it is), or after `queue.finishRetries` plans (default 5;
+  `config set queue.finishRetries <n>`), when a person releases and closes the item.
 - **A failure after the feature is created** (writing `request.md`, the state, or `risk propose`)
   parks the feature and puts the item to a person, which releases the claim; `queue start` parks
   it and withdraws its claim.
@@ -1189,6 +1197,7 @@ Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values ar
 | `mergeStrategy` | `merge` | How task branches go into the feature branch: `merge`, `squash` or `rebase`. `sync` rebases with `rebase` and merges otherwise. |
 | `remote` | `origin` | The remote whose default branch policy approvals read and that pull requests target. `approve-by-policy` and the PR loop fetch that branch first, and refuse when the fetch fails. The PR loop and `publish` pin gh to its GitHub repository. `null` clears it. |
 | `prPendingHours` | `24` | How long the PR loop waits on checks that stay pending on one PR head before it parks the feature. `null` clears it. |
+| `queue.finishRetries` | `5` | How many runs with `--no-publish` plan the release of a finished queue item before the runner stops and leaves a note in the feature's `questions.md`. |
 | `pushRemote` | `remote` | Where the release skill pushes the feature branch; set it to your fork's remote. `null` clears it. |
 | `changelog` | `false` | `true`: `release` prepends a `CHANGELOG.md` entry and commits it. |
 | `releaseTag` | `false` | `true`: `release` creates the annotated tag `v<version>` (never pushed). |
