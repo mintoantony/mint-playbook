@@ -457,3 +457,27 @@ test('task scope and risk refuse a git ref that would be read as an option', () 
   assert.ok(fs.existsSync(path.join(s.d, '.claude', 'settings.json')));
   assert.match(JSON.parse(fs.readFileSync(path.join(s.d, '.claude', 'settings.json'), 'utf8')).sandbox ? 'kept' : '', /kept/);
 }));
+
+test('the PR loop: a released feature the runner worked on is kept until its PR is merged', () => withSetup(async (s) => {
+  s.stage('nothing');
+  await s.cli('run', '--once');
+  assert.strictEqual(s.st().features.x.runner, true, 'the runner marks the features it works on');
+  const st = s.st();
+  const f = st.features.x;
+  for (const g of Object.keys(f.gates)) f.gates[g].status = 'approved';
+  f.parked = null;
+  fs.writeFileSync(path.join(s.d, '.playbook', 'state.json'), JSON.stringify(st));
+  const git = (...a) => execFileSync('git', a, { cwd: s.d, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  git('branch', 'playbook/x');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const tip = git('rev-parse', 'playbook/x');
+  const calls = [];
+  const gh = { exec: (a) => { calls.push(a.join(' ')); return { code: 0, out: JSON.stringify({ number: 9, url: 'https://github.com/o/r/pull/9', state: 'MERGED', baseRefName: 'main', isCrossRepository: false, headRefOid: tip }), err: '' }; } };
+  let out = '';
+  const rc = await main(['node', 'playbook', 'run', '--once'], { ...s.ctx, gh, stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} } });
+  assert.strictEqual(rc, 0);
+  assert.match(out, /x: PR #9 merged; feature done/);
+  assert.strictEqual(s.st().features.x.pr.state, 'merged');
+  assert.deepStrictEqual(calls, ['pr view playbook/x --json number,url,state,isDraft,headRefOid,baseRefName,isCrossRepository,reviewDecision']);
+  assert.match((await s.cli('run', '--once')).out, /queue is empty/, 'a merged feature is not read again');
+}));
