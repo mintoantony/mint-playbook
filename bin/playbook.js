@@ -12,12 +12,13 @@ const { metrics } = require('../lib/cli/metrics');
 const { run, resume } = require('../lib/cli/run');
 const { tracker } = require('../lib/cli/tracker');
 const { queue } = require('../lib/cli/queue');
+const { deps } = require('../lib/cli/deps');
 const { sync } = require('../lib/cli/git');
 const relay = require('../lib/relay');
 const { policy } = require('../lib/cli/policy');
 const { pr } = require('../lib/cli/pr');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, sync, pr };
+const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, pr };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t> [--bug]   status [--json]         next [--json]',
@@ -34,6 +35,7 @@ const USAGE = [
   '  policy check   preflight [--settings <file>] [--json]',
   '  metrics [--since <date>] [--json] | metrics baseline [--since <date>]',
   '  run [--once|--loop] [--max-cost <usd>] [--settings <file>]   resume <answer...>   queue [list]',
+  '  queue add --title <t> --kind <kind> [--tier L0-L3] [--human] [--body-file <f>]   deps [--queue]',
   '  tracker sync [--dry-run] | tracker pending',
   '  pr body | pr checks [--wait <min>] [--add] [--json] | pr comments [--add] [--json]',
   '  (all but init/feature accept --feature <slug>)',
@@ -51,6 +53,7 @@ function main(argv, ctx = {}) {
     tracker: ctx.tracker, // test seam: a tracker adapter
     sandbox: ctx.sandbox, // the runner's: suite and proof run their command inside srt
     srt: ctx.srt, // test seam: the srt command for run
+    npm: ctx.npm, // test seam: npm for deps
     gh: ctx.gh, // test seam: { exec, sleep, now, pollMs } for pr
   };
   const cmd = argv[2];
