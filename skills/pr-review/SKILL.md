@@ -15,7 +15,7 @@ This skill's base directory is shown when it loads. Run the CLI as `node "<skill
 
 1. Run `playbook.js next --json`. Note `feature` (the slug). `action` must be `write-review`, or `rework` with `gate` `review` (the user rejected the report; see "Rework" below). Otherwise tell the user what `next` says, run the `mint-playbook:playbook` skill and stop. A `playbook: ...` error: show it and stop.
 2. The current branch must be `playbook/<slug>` (`git branch --show-current`), with a clean `git status --porcelain`. Otherwise tell the user and stop.
-3. Base branch: run `git config --get branch.playbook/<slug>.playbookBase` (run-tasks stores it when it creates the branch). When unset, propose `git symbolic-ref --short refs/remotes/origin/HEAD` without the `origin/` prefix, else `main`, else `master` (whichever exists), never `HEAD`; confirm it with the user once, then save it with `git config branch.playbook/<slug>.playbookBase <name>`. Call it `<base>`.
+3. Base branch: run `git config --get branch.playbook/<slug>.playbookBase` (run-tasks stores it when it creates the branch). When unset, propose `git symbolic-ref --short refs/remotes/<remote>/HEAD` without the `<remote>/` prefix (`<remote>` is what `playbook.js config get remote` prints, `origin` by default), else `main`, else `master` (whichever exists), never `HEAD`; confirm it with the user once, then save it with `git config branch.playbook/<slug>.playbookBase <name>`. Call it `<base>`.
 4. Run `playbook.js suite check` and keep its full output. Tell the user the result line.
 
 ## 2. Gather evidence
