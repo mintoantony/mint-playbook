@@ -30,6 +30,8 @@ function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false, failC
     const body = req.body ? JSON.parse(req.body) : undefined;
     calls.push({ method: req.method, path: u.pathname, query: u.search, jql: u.searchParams.get('jql'), body });
     const ok = (o, status = 200) => ({ status, text: JSON.stringify(o) });
+    // The runner's account; a comment without an author is the runner's.
+    if (u.pathname === '/rest/api/2/myself') return ok({ accountId: 'me' });
     if (/\/rest\/api\/2\/search/.test(u.pathname)) return ok({ issues: issues.filter((i) => i.labels.includes('agent-ready') && i.status !== 'Done').map(view) });
     if (req.method === 'POST' && /\/rest\/api\/2\/issue$/.test(u.pathname)) {
       const key = `PROJ-${++n}`;
@@ -41,15 +43,15 @@ function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false, failC
     if (!i) return ok({ errorMessages: ['Issue does not exist'] }, 404);
     const sub = m[2] || '';
     if (sub === '/comment') {
-      if (req.method === 'GET') return failCommentRead ? ok({ errorMessages: ['Internal error'] }, 500) : ok({ comments: i.comments, total: i.comments.length });
+      if (req.method === 'GET') return failCommentRead ? ok({ errorMessages: ['Internal error'] }, 500) : ok({ comments: i.comments.map((c) => ({ author: { accountId: 'me' }, ...c })), total: i.comments.length });
       if (failComment(body.body)) return ok({ errorMessages: ['Internal error'] }, 500);
       beforeComment(i, body.body);
       i.comments.push({ body: body.body });
       return ok({ id: String(i.comments.length) }, 201);
     }
     if (sub === '/transitions') {
-      if (req.method === 'GET') return ok({ transitions: [{ id: '11', name: 'Start work', to: { name: 'In Progress' } }] });
-      i.status = 'In Progress';
+      if (req.method === 'GET') return ok({ transitions: [{ id: '11', name: 'Start work', to: { name: 'In Progress' } }, { id: '31', name: 'Done', to: { name: 'Done' } }] });
+      i.status = body.transition.id === '31' ? 'Done' : 'In Progress';
       return { status: 204, text: '' };
     }
     if (req.method === 'PUT') {
@@ -219,6 +221,46 @@ test('jira queue claim: a failure after the label is set withdraws the marker an
   assert.ok(!j.calls.some((c) => c.method === 'POST' && /transitions/.test(c.path)));
 });
 
+test('jira markers count only from the runner\'s account or tracker.trustedFilers', () => {
+  const by = (accountId, body) => ({ author: { accountId }, body });
+  // A forged claim does not hold the issue.
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [by('mallory', '[playbook-claim:evil]')] }]);
+  assert.strictEqual(adapter(j).queue.claim('PROJ-1', 'A'), true);
+  // A forged release, plain or per runner, does not free A's claim: B, racing, loses.
+  const i = j.issues[0];
+  i.comments.push(by('mallory', '[playbook-release]'), by('mallory', '[playbook-release:A]'));
+  i.labels = ['agent-ready'];
+  assert.strictEqual(adapter(j).queue.claim('PROJ-1', 'B'), false);
+  // A runner on another account counts once it is listed; so does a person's plain release.
+  const k = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [by('ci-bot', '[playbook-claim:ci]')] }]);
+  assert.strictEqual(adapter(k).queue.claim('PROJ-1', 'A'), true, 'unlisted, ci-bot\'s claim is ignored');
+  const m = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [by('ci-bot', '[playbook-claim:ci]')] }]);
+  assert.strictEqual(adapter(m, { trustedFilers: 'ci-bot, lead' }).queue.claim('PROJ-1', 'A'), false);
+  const p = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [CL('A'), by('mallory', '[playbook-release]'), by('lead', 'Done here. [playbook-release]')] }]);
+  assert.strictEqual(adapter(p, { trustedFilers: 'lead' }).queue.claim('PROJ-1', 'C'), true);
+  // Data Center: the user name matches.
+  const dc = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [{ author: { name: 'svc' }, body: '[playbook-claim:dc]' }] }]);
+  assert.strictEqual(adapter(dc, { trustedFilers: 'svc' }).queue.claim('PROJ-1', 'A'), false);
+});
+
+test('jira queue claim: a runner that cannot read its own account posts no claim', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }]);
+  const exec = (req) => (/\/myself$/.test(new URL(req.url).pathname) ? { status: 401, text: '{}' } : j.exec(req));
+  assert.throws(() => jira({ project: 'PROJ' }, { exec, vars: CLOUD }).queue.claim('PROJ-1', 'A'), /myself: HTTP 401/);
+  assert.deepStrictEqual([j.issues[0].comments, j.issues[0].labels], [[], ['agent-ready']]);
+});
+
+test('jira queue finish: every claim is released and the issue moves to Done', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }]);
+  const a = adapter(j).queue;
+  assert.strictEqual(a.claim('PROJ-1', 'A'), true);
+  a.finish('PROJ-1');
+  const i = j.issues[0];
+  assert.deepStrictEqual([i.labels, i.status], [['agent-ready'], 'Done']);
+  assert.match(i.comments[i.comments.length - 1].body, /\[playbook-release\]$/);
+  assert.deepStrictEqual(a.ready(), [], 'a Done issue is not ready again');
+});
+
 test('jira queue in plan mode: reading the queue writes nothing to JIRA', () => {
   const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }]);
   assert.strictEqual(adapter(j).queue.ready().length, 1);
@@ -340,6 +382,38 @@ test('queue start PROJ-123 claims the issue and starts a feature from it; a fail
     assert.deepStrictEqual(bad.issues[0].labels, []);
     // Without a JIRA queue it says so.
     assert.match(s.cli(undefined, 'queue', 'start', 'PROJ-1').err, /queue start needs tracker jira/);
+  } finally { s.done(); }
+});
+
+test('queue start maps the issue as the feature\'s epic, so tracker sync creates no second one', () => {
+  const s = setup();
+  try {
+    const j = fakeQueue([{ key: 'PROJ-123', summary: 'Export to CSV', labels: [] }]);
+    const a = adapter(j);
+    assert.strictEqual(s.cli(a, 'queue', 'start', 'PROJ-123').code, 0);
+    const map = require('../lib/tracker').readMap(s.d);
+    assert.deepStrictEqual(map.features['issue-proj-123'].items.epic, { key: 'PROJ-123', url: 'https://acme.atlassian.net/browse/PROJ-123' });
+    const before = j.issues.length;
+    const r = s.cli(a, 'tracker', 'sync', '--feature', 'issue-proj-123');
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(j.issues.length, before, 'no Epic is created');
+    assert.match(s.cli(a, 'pr', 'title', '--feature', 'issue-proj-123').out, /^PROJ-123 Export to CSV/);
+  } finally { s.done(); }
+});
+
+test('queue start: a failure after the feature exists parks it and releases the claim', () => {
+  const s = setup();
+  try {
+    const j = fakeQueue([{ key: 'PROJ-9', summary: 'Nine', labels: [] }]);
+    // request.md cannot be written: a directory is in its place.
+    fs.mkdirSync(path.join(s.d, 'docs', 'playbook', 'issue-proj-9', 'request.md'), { recursive: true });
+    const r = s.cli(adapter(j), 'queue', 'start', 'PROJ-9');
+    assert.notStrictEqual(r.code, 0);
+    const f = s.st().features['issue-proj-9'];
+    assert.match(f.parked.reason, /could not be started from PROJ-9/);
+    const i = j.issues[0];
+    assert.deepStrictEqual(i.labels, []);
+    assert.match(i.comments[i.comments.length - 1].body, /\[playbook-release:[^\]]+\]/);
   } finally { s.done(); }
 });
 
