@@ -1,5 +1,7 @@
 # The project's test suite on every merge request and on the default branch.
-# No secrets: the job has only CI_JOB_TOKEN, which is read-only by default.
+# The job uses no secret, only CI_JOB_TOKEN (read-only by default). Forks: never run a
+# parent-project pipeline for an untrusted fork MR. It runs the fork's own .gitlab-ci.yml, and
+# every job in it can read the project's unprotected variables, ANTHROPIC_API_KEY included.
 tests:
   stage: test
   image: node:22 # Edit: the image the project builds in

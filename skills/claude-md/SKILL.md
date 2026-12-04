@@ -65,7 +65,11 @@ Ask the user ONE multiple-choice question: which of these to propose (any combin
 - (b) `<skill base dir>/../pr-review/templates/gitlab/claude-review.yml` and `policy-check.yml` to `bootstrap/.gitlab/ci/`.
 - (c) `<skill base dir>/../evals/templates/gitlab/evals.yml` to `bootstrap/.gitlab/ci/`.
 - (e) Tests: `<skill base dir>/templates/gitlab/tests.yml` to `bootstrap/.gitlab/ci/`, with its setup and test lines replaced by the commands from step 2.
-- Always, with any of these: `<skill base dir>/templates/gitlab/.gitlab-ci.yml` to `bootstrap/.gitlab-ci.yml`, keeping only the `include:` lines of the files written. When a root `.gitlab-ci.yml` exists, write the merged file instead: existing content kept, the missing `stages` entries (`test`, `review`) and `include:` lines added. Show the user a diff summary.
+- Always, with any of these: `<skill base dir>/templates/gitlab/.gitlab-ci.yml` to `bootstrap/.gitlab-ci.yml`, keeping only the `include:` lines of the files written. When a root `.gitlab-ci.yml` exists, write the merged file instead, with all existing content kept, and show the user a diff summary:
+  - Stages: with no `stages:` key, GitLab's defaults apply, so write `stages: [.pre, build, test, deploy, review, .post]` (the defaults plus `review`). With a `stages:` list, add only the names it lacks (`test`, `review`).
+  - Includes: with no `include:` key, add one as a list. When `include:` is a string or a single map, turn it into a list holding that entry and the new `- local:` lines. Never write a second `include:` key.
+  - Keep the project's own root `workflow:` and do not add the template's.
+  - A job named `tests`, `policy-check`, `claude-review`, `claude-review-post` or `evals` already in the root file or its includes: skip that template file and tell the user.
 
 Tell the user the CI/CD variables each chosen file names in its header (`ANTHROPIC_API_KEY`, and for the review `GITLAB_REVIEW_TOKEN` scoped to the `claude-review` environment).
 

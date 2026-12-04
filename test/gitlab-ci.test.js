@@ -106,6 +106,34 @@ test('the installed GitLab CI paths are control paths', () => {
   assert.equal(risk.floor(['.gitlab/CODEOWNERS']).controls, true);
 });
 
+test('claude-md merges into an existing .gitlab-ci.yml without breaking it', () => {
+  const s = fs.readFileSync(T('claude-md/SKILL.md'), 'utf8');
+  for (const x of [
+    'stages: [.pre, build, test, deploy, review, .post]', // no stages key: keep GitLab's defaults
+    'add only the names it lacks',
+    'When `include:` is a string or a single map, turn it into a list', 'Never write a second `include:` key',
+    'Keep the project\'s own root `workflow:`',
+    'A job named `tests`, `policy-check`, `claude-review`, `claude-review-post` or `evals` already',
+  ]) assert.ok(s.includes(x), x);
+});
+
+test('fork wording: never run a parent pipeline for an untrusted fork MR', () => {
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.ok(readme.includes('Never run a parent-project pipeline for an untrusted fork\'s merge request.'));
+  assert.ok(readme.includes('is defence in depth, not a boundary'));
+  for (const f of ['claude-md/templates/gitlab/tests.yml', 'pr-review/templates/gitlab/policy-check.yml',
+    'pr-review/templates/gitlab/claude-review.yml']) {
+    const t = read(f).replace(/\n# /g, ' ');
+    assert.ok(/never run a parent-project pipeline for an untrusted fork MR/i.test(t), f);
+    assert.ok(!/safe for\s+merge requests from forks/.test(t), f);
+  }
+});
+
+test('claude-review fails, without printing it, when review.md holds the API key', () => {
+  const t = read('pr-review/templates/gitlab/claude-review.yml');
+  assert.match(t, /if grep -qF "\$ANTHROPIC_API_KEY" review\.md; then echo "[^"$]*" >&2; exit 1; fi/);
+});
+
 test('claude-md and evals skills offer the GitLab templates', () => {
   const s = fs.readFileSync(T('claude-md/SKILL.md'), 'utf8');
   for (const x of ['../pr-review/templates/gitlab/claude-review.yml', '../evals/templates/gitlab/evals.yml',

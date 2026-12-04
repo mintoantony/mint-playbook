@@ -1,7 +1,8 @@
 # The project's policy scripts on every merge request (the GitLab version of policy-check.yml).
 # Make it required: Settings > Merge requests > "Pipelines must succeed".
-# No secrets: the job has only CI_JOB_TOKEN, which is read-only by default, so it is safe for
-# merge requests from forks too.
+# The job uses no secret, only CI_JOB_TOKEN (read-only by default). Forks: never run a
+# parent-project pipeline for an untrusted fork MR. It runs the fork's own .gitlab-ci.yml, and
+# every job in it can read the project's unprotected variables, ANTHROPIC_API_KEY included.
 policy-check:
   stage: test
   image: node:22 # any image with bash; Edit to the one your policy scripts need
