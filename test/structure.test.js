@@ -545,3 +545,34 @@ test('clean-code skill (with SOLID) is used by builders and the reviewer', () =>
   assert.ok(read('skills/pr-review/SKILL.md').includes('CLEAN_CODE'), 'pr-review passes the skill path');
   assert.ok(read('skills/claude-md/templates/REVIEW.md').includes('**Clean code and SOLID.**'), 'REVIEW.md template pass');
 });
+
+// ---- L3-12: the scheduled runner workflow ----
+
+test('playbook-runner.yml: the Claude job reads only, the publish job writes and never runs Claude', () => {
+  const t = fs.readFileSync(path.join(ROOT, 'skills/playbook/templates/workflows/playbook-runner.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const [head, rest] = t.split(/^jobs:\n/m);
+  const [runner, publish] = rest.split(/^  publish:\n/m);
+  assert.ok(publish, 'a publish job');
+  // Triggers, one run at a time, and no default token permissions.
+  for (const s of ['schedule:', 'cron:', 'issues:', 'types: [labeled]', 'workflow_dispatch:', 'concurrency:', 'permissions: {}']) assert.ok(head.includes(s), s);
+  assert.ok(runner.includes("github.event.label.name == 'agent-ready'"), 'only the agent-ready label starts it');
+  assert.ok(runner.includes("vars.PLAYBOOK_STOP == ''"), 'a repository variable stops it');
+  // The runner job: read-only permissions, Claude, the sandbox, the cost caps, and no write.
+  const perms = (job) => /^    permissions:\n((?: {6}.+\n)+)/m.exec(job)[1].trim().split('\n').map((l) => l.trim());
+  assert.deepEqual(perms(runner), ['contents: read', 'issues: read', 'pull-requests: read', 'checks: read', 'statuses: read']);
+  assert.doesNotMatch(runner, /:\s*write\b/, 'the job that runs Claude has no write permission');
+  for (const s of ['run --once --no-publish', '@anthropic-ai/claude-code', '@anthropic-ai/sandbox-runtime', 'bubblewrap', 'ANTHROPIC_API_KEY', 'maxRunUsd', 'maxStageUsd', 'persist-credentials: false']) assert.ok(runner.includes(s), `runner: ${s}`);
+  assert.doesNotMatch(runner, /git push|gh pr (merge|create|comment)|statuses\//, 'the runner job pushes and posts nothing');
+  // The publish job: the write token, the plan re-checked, no Claude at all.
+  assert.deepEqual(perms(publish), ['contents: write', 'pull-requests: write', 'issues: write', 'statuses: write']);
+  assert.ok(publish.includes('needs: runner') && publish.includes('playbook.js" publish'));
+  assert.doesNotMatch(publish, /claude|anthropic/i, 'the publish job neither installs nor runs Claude');
+  // Every action is pinned to a major version at least.
+  for (const m of t.matchAll(/^\s*(?:- )?uses:\s*(\S+)/gm)) assert.match(m[1], /@v\d+|@[0-9a-f]{40}$/, m[1]);
+});
+
+test('playbook-runner.yml installs as a control path, through the bootstrap', () => {
+  const risk = require('../lib/risk');
+  assert.equal(risk.floor(['.github/workflows/playbook-runner.yml']).controls, true);
+  assert.ok(fs.readFileSync(path.join(ROOT, 'skills/claude-md/SKILL.md'), 'utf8').includes('../playbook/templates/workflows/playbook-runner.yml'));
+});

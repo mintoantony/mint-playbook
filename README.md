@@ -127,9 +127,10 @@ Each record carries the hash of the one before it, and the feature's state keeps
 - `playbook.js evidence verify` checks the chain. It replays the records against the state and
   fails when a gate status, approval, done task or risk tier has no record.
 - A rewrite that recomputes every hash is caught only against an **anchor** kept outside the
-  agent's reach. `evidence head` prints `<count> <hash>`. The runner (L3-8) posts it as a PR or
-  issue comment, and `evidence verify --anchor "<count> <hash>"` checks that the anchored record
-  is still in the chain.
+  agent's reach. `evidence head` prints `<count> <hash>`. In GitHub Actions, `publish` posts it as
+  a PR comment each time it pushes new commits or opens the PR (see Scheduled runs in GitHub
+  Actions); elsewhere, post it yourself. `evidence verify --anchor "<count> <hash>"` checks that
+  the anchored record is still in the chain.
 - Approving `release` exports a read-only copy to `docs/playbook/<slug>/evidence.jsonl`. Agents
   are always denied that path too. `evidence export` redoes the copy if it failed. `evidence summary` prints the Markdown that the release skill
   adds to the pull request body.
@@ -433,7 +434,7 @@ documents), the secret guard (H4) and the test lock (H3) stay on.
 
 ### The headless runner
 
-`node <plugin>/bin/playbook.js run [--once|--loop] [--max-cost <usd>] [--settings <file>]` runs
+`node <plugin>/bin/playbook.js run [--once|--loop] [--max-cost <usd>] [--settings <file>] [--no-publish]` runs
 the playbook with no person in the session. It never waits for input:
 
 - **Preflight.** It refuses to start unless `preflight` passes: the sandbox, the deny rules and
@@ -468,7 +469,7 @@ write state itself.
 - The skills work unchanged.
 - The runner refuses these commands from a stage:
   - `approve`, `approve-by-policy`, `reject`, `reopen`, `record-verdict`, `resume`, `run`,
-    `preflight`, `tracker`, `queue` and `deps`;
+    `preflight`, `tracker`, `queue`, `deps`, `pr` and `publish`;
   - every `config` change;
   - `sync` and `task merge`, because git runs hooks the agent can write, outside the sandbox;
   - any command whose cwd is outside the repository.
@@ -863,6 +864,102 @@ stage takes part. A step:
 
 Agents never approve PRs: no code path calls `gh pr review --approve`, and a test checks it.
 
+### Scheduled runs in GitHub Actions
+
+`skills/playbook/templates/workflows/playbook-runner.yml` (L3-12) runs the runner in the
+background. The bootstrap offers it (`claude-md` skill, choice (d)), so it reaches
+`.github/workflows/` through a reviewed task. That path is a control path, so the PR that adds
+or changes the workflow is at least `L2` and never auto-merges. It works with `tracker github`.
+
+**When it runs.** Hourly (`cron`), when an issue gets the `agent-ready` label, and by hand
+(`workflow_dispatch`). A `concurrency` group keeps two runs of it from overlapping in one
+repository. Each run takes one step: `run --once`.
+
+**Two jobs, so Claude never holds a write token.**
+
+- `runner` has `contents`, `issues`, `pull-requests`, `checks` and `statuses` set to `read`. It
+  installs the sandbox (`bubblewrap`, `socat`, `ripgrep`, `srt`) and Claude Code, which loads the
+  plugin with `--plugin-dir`, and runs `playbook.js run --once --no-publish`. With
+  `--no-publish`, the runner makes no GitHub write:
+  - queue claims and questions are not sent;
+  - the PR loop posts no `playbook/policy` status and merges nothing;
+  - nothing is pushed: the checkout keeps no token (`persist-credentials: false`), and the
+    runner drops `GH_TOKEN` and `GITHUB_TOKEN` from each Claude stage's environment.
+
+  It writes what it would have done to `.playbook/publish.json`: the claims and questions, each
+  status with the PR head it was checked at, and each merge the policy allows, with its sha.
+- `publish` (`needs: runner`) has `contents`, `pull-requests`, `issues` and `statuses` set to
+  `write`, and never installs or runs Claude. It starts from a fresh checkout, so no git config or
+  hook from the runner job runs with the write token. It takes the runner's `.playbook/`, its
+  `docs/playbook/` and its branches (a git bundle) from the job's artifact, then runs
+  `playbook.js publish`, which:
+  - makes the queue claims and asks the questions, through the tracker. A claim another runner
+    won in between is reported, and the job fails;
+  - for each released feature the runner worked on, pushes its branch (never forced, hooks off),
+    opens its PR when there is none (title and `pr body`), and posts the evidence anchor
+    (`evidence head`) as a PR comment when it pushed something or opened the PR. A PR that is
+    merged or closed is left alone, so a deleted branch is not pushed again;
+  - posts the planned `failure` statuses, which can only block. A planned `success` is never
+    posted from the plan;
+  - for each planned merge, checks that the feature branch is still at the planned sha, then runs
+    the PR loop step again with fresh reads (policy, tier, evidence, CI, threads, review). It
+    merges only if every condition still holds, with `--match-head-commit`, as `run` does.
+    Otherwise nothing is merged and the job fails.
+
+  `publish` is refused through the relay, like `run`.
+
+So the Claude process in the workflow cannot post the anchor or the status, push, or merge by
+itself: its job has only a read token, and the job with the write token has no Claude.
+
+**State between runs.** The runner's checkout, with `.playbook/`, the feature and task branches,
+worktrees and git config, is packed into the Actions cache at the end of each `runner` job and
+restored at the start of the next. The cache is the simplest store that keeps everything a
+feature in flight needs. A state branch would put the playbook state in git history, and
+rebuilding from the tracker would lose work in progress. The limits:
+
+- GitHub evicts a cache not used for 7 days, and the oldest when a repository passes 10 GB. A
+  lost cache starts from a fresh checkout and an empty state. Pushed branches and PRs survive, but
+  a feature still in flight is lost and its queue item stays `in-progress` for a person.
+- `.playbook/STOP`, `resume` and gate decisions live in that cache, out of a person's reach. To
+  answer a parked feature, run the workflow by hand with the `feature` and `answer` inputs: the
+  run starts with `resume --feature <slug> <answer>`. A gate the policy does not approve parks
+  for good in Actions. Run that tier on a person's machine, or widen the policy.
+- On a restored checkout, the default branch is fast-forwarded to the remote's before the run.
+
+**Setup.**
+
+1. Commit the sandbox settings that `preflight` needs (L3-7) in `.claude/settings.json`: the
+   sandbox on, `allowUnsandboxedCommands: false`, `failIfUnavailable: true` and `denyWrite`
+   covering the always-deny set. `preflight` fails the run otherwise.
+2. Add the secret `ANTHROPIC_API_KEY`. `GITHUB_TOKEN` is implicit.
+3. Add the repository variables `PLAYBOOK_MAX_RUN_USD` and `PLAYBOOK_MAX_STAGE_USD`. They set
+   `maxRunUsd` and `maxStageUsd` at the start of every run. Unset, the run fails. Each stage's
+   `--max-budget-usd` and the run's stop follow from them as in a local run.
+4. Recommended: add the secret `PLAYBOOK_PUBLISH_TOKEN`, a GitHub App token or fine-grained
+   token with contents, pull requests, issues and commit statuses write. Pushes, PRs and merges
+   made with `GITHUB_TOKEN` start no other workflow, so CI would not run on the runner's PRs and
+   the PR loop would never see green checks. `GITHUB_TOKEN` also cannot push a change under
+   `.github/workflows/`.
+5. Pin `PLUGIN_REF` in the workflow to a mint-playbook tag or commit.
+6. Add any other config the project needs (`test`, `setup`, `protected`, ...) in the
+   "Prepare the checkout" step, where the first run creates the state. It also sets
+   `tracker github` and `tracker.assign false`: an Actions token cannot be an issue assignee,
+   so claims add only the label and the comment.
+7. Set branch protection as in The PR loop: make `playbook/policy` a required status check, and
+   keep required human reviews where you want them.
+
+**Stopping it.** `.playbook/STOP` is in the cache, so it is not the switch here. Instead:
+
+- set the repository variable `PLAYBOOK_STOP` to any value. The `runner` job's `if:` skips the
+  run, and `publish` with it. Delete the variable to start again;
+- or disable the workflow (`gh workflow disable playbook-runner.yml`, or Actions > the workflow
+  > Disable workflow);
+- cancel a run in progress from the Actions page.
+
+The template uses the Claude Code CLI, not `anthropics/claude-code-action`. The runner starts one
+`claude -p` per stage itself and answers the relay while each stage runs; the action runs one
+session of its own and cannot be started by the runner.
+
 ## Configuration
 
 Set with `node <plugin>/bin/playbook.js config set <key> <value>`. The values are stored in
@@ -962,6 +1059,8 @@ Shipped under `skills/*/templates/`. The bootstrap proposes them, and each one i
   `approved-changes.json` (for `release/approved-changes.json`, used by H7).
 - `close-the-loop`: `bands.yaml`, `detect-bands.js` and a scheduled `bands.yml` workflow.
 - `policy-skills`: a policy `SKILL.md` skeleton.
+- `playbook`: `playbook-runner.yml`, the scheduled runner in GitHub Actions (see Scheduled runs
+  in GitHub Actions).
 
 ## Status line
 
