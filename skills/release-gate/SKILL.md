@@ -61,9 +61,10 @@ Only when `playbook.js status --json` shows the `release` gate `approved`. Other
    git add docs/playbook/<slug>/evidence.jsonl && { git diff --cached --quiet || git commit -m "docs(<slug>): evidence ledger"; }
    git push -u origin playbook/<slug>
    { node <plugin>/bin/playbook.js pr body; echo; node <plugin>/bin/playbook.js evidence summary; } > "$(git rev-parse --git-dir)/playbook-pr-body.md"
-   gh pr create --base <base> --head playbook/<slug> --title '<feature title>' --body-file "$(git rev-parse --git-dir)/playbook-pr-body.md"
+   gh pr create --base <base> --head playbook/<slug> --title "$(node <plugin>/bin/playbook.js pr title)" --body-file "$(git rev-parse --git-dir)/playbook-pr-body.md"
+   node <plugin>/bin/playbook.js tracker pr <the PR URL gh printed>
    ```
-   Approving `release` exported the evidence ledger to `docs/playbook/<slug>/evidence.jsonl` (read-only); commit it as it is, never edit it. The PR body is the release notes, a `Closes #n` line for each requirement issue and for the queue issue the feature came from (`pr body` prints both), and the evidence summary. The title is free text in a shell line: single-quote it and escape an embedded single quote as `'\''`. Report the PR URL `gh` prints, then go to section 4.
+   Approving `release` exported the evidence ledger to `docs/playbook/<slug>/evidence.jsonl` (read-only); commit it as it is, never edit it. The PR body is the release notes, a `Closes #n` line for each requirement issue and for the queue issue the feature came from (`pr body` prints both, and a `Refs <KEY>` line for each JIRA key), and the evidence summary. `pr title` prints the feature title, after the Epic's JIRA key when the tracker is JIRA. `tracker pr` hands the PR link to the tracker (JIRA comments it on the Epic). Report the PR URL `gh` prints, then go to section 4.
 4. Either check failed, or the user said no: do not push. Report that the work is on the local branch `playbook/<slug>` (commits ahead of `<base>`), say which check failed and how to fix it (`git remote add origin <url>`, `gh auth login`), and that the user can push later. Stop here; section 4 needs a pull request.
 
 Never push to `<base>`, never force push, never merge the PR. Code-owner approval on the PR is still required.

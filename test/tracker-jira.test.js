@@ -15,7 +15,7 @@ const DC = { JIRA_BASE_URL: 'https://jira.acme.test/jira', JIRA_PAT: 'pat-SECRET
 const TRANSITIONS = [{ id: '11', name: 'Start work', to: { name: 'In Progress' } }, { id: '31', name: 'Done', to: { name: 'Done' } }];
 
 // A fake JIRA behind the exec seam: keeps issues in memory and records every request.
-function fakeJira({ down = () => false, transitions = TRANSITIONS } = {}) {
+function fakeJira({ down = () => false, transitions = TRANSITIONS, statuses = {} } = {}) {
   const calls = [];
   const issues = [];
   const exec = (req) => {
@@ -36,6 +36,8 @@ function fakeJira({ down = () => false, transitions = TRANSITIONS } = {}) {
     }
     if (/\/transitions$/.test(u.pathname)) return req.method === 'GET' ? ok({ transitions }) : { status: 204, text: '' };
     if (/\/comment$/.test(u.pathname)) return ok({ id: '1' }, 201);
+    const st = /\/issue\/([^/]+)$/.exec(u.pathname);
+    if (req.method === 'GET' && st && statuses[st[1]]) return ok({ key: st[1], fields: { status: { name: statuses[st[1]] } } });
     return ok({ errorMessages: ['Issue does not exist'] }, 404);
   };
   const created = () => calls.filter((c) => c.method === 'POST' && /\/issue$/.test(c.path)).map((c) => c.body.fields);
@@ -255,6 +257,51 @@ test('jira missing env or project: a clear error, no request sent', () => {
 test('jira real transport: an unreachable host fails within the call, without the token', () => {
   const a = jira({ project: 'PROJ' }, { vars: { JIRA_BASE_URL: 'http://127.0.0.1:1', JIRA_PAT: 'pat-SECRET-3' } });
   assert.throws(() => a.comment('PROJ-1', 'hi'), (e) => /^JIRA POST \/rest\/api\/2\/issue\/PROJ-1\/comment: /.test(e.message) && !e.message.includes('SECRET'));
+});
+
+test('jira keys in git: pr title and pr body name the Epic and Stories; tracker pr comments the link on the Epic', () => {
+  const s = setup();
+  try {
+    s.cli(undefined, 'init', 'x', '--title', 'Import');
+    s.write('intent.md', 'why');
+    s.write('spec.md', '- **R1** — import\n');
+    const j = fakeJira();
+    const a = jira({ project: 'PROJ' }, { exec: j.exec, vars: CLOUD });
+    assert.strictEqual(s.cli(a, 'pr', 'title').out, 'Import\n', 'no Epic yet: the title alone');
+    tr.sync(s.d, 'x', { title: 'Import', tasks: { T1: { title: 'Parse', covers: ['R1'] } } }, { tracker: a });
+    assert.strictEqual(s.cli(a, 'pr', 'title').out, 'PROJ-1 Import\n');
+    assert.strictEqual(s.cli(a, 'pr', 'body').out, 'Refs PROJ-1\nRefs PROJ-2\n');
+    const gitCli = require('../lib/cli/git');
+    assert.strictEqual(gitCli.taskCommitMessage(s.d, {}, 'x', { id: 'T1', title: 'Parse' }), 'feat(x): T1 Parse\n\nRefs PROJ-3');
+    const r = s.cli(a, 'tracker', 'pr', 'https://github.com/o/r/pull/9');
+    assert.strictEqual(r.code, 0, r.err);
+    const last = j.calls.at(-1);
+    assert.deepStrictEqual([last.path, last.body], ['/rest/api/2/issue/PROJ-1/comment', { body: 'Pull request: https://github.com/o/r/pull/9' }]);
+    assert.match(s.cli(a, 'tracker', 'pr', 'not-a-url').err, /usage: tracker sync/);
+  } finally { s.done(); }
+});
+
+test('--key puts the starting issue in the branch through branchTemplate {key}', () => {
+  const s = setup();
+  try {
+    s.cli(undefined, 'init', 'x', '--title', 'Import');
+    assert.strictEqual(s.cli(undefined, 'config', 'set', 'branchTemplate', 'feature/{key}-{slug}').code, 0);
+    assert.strictEqual(s.cli(undefined, 'feature', 'new', 'y', '--title', 'Y', '--key', 'PROJ-123').code, 0);
+    assert.strictEqual(JSON.parse(s.cli(undefined, 'status', '--json').out).branch, 'feature/PROJ-123-y');
+    s.cli(undefined, 'feature', 'new', 'z', '--title', 'Z');
+    assert.strictEqual(JSON.parse(s.cli(undefined, 'status', '--json').out).branch, 'feature/z');
+    const bad = s.cli(undefined, 'feature', 'new', 'w', '--title', 'W', '--key', 'PROJ 1;rm');
+    assert.deepStrictEqual([bad.code, /--key must be a tracker key/.test(bad.err)], [1, true]);
+  } finally { s.done(); }
+});
+
+test('jira issueStatus and acceptanceField', () => {
+  const j = fakeJira({ statuses: { 'CHG-7': 'Approved' } });
+  const a = jira({ project: 'PROJ', acceptanceField: 'customfield_10050' }, { exec: j.exec, vars: DC });
+  assert.strictEqual(a.issueStatus('CHG-7'), 'Approved');
+  assert.throws(() => a.issueStatus('CHG-8'), /HTTP 404 Issue does not exist/);
+  a.createItem({ kind: 'requirement', title: 'R1: import', body: 'the system must import CSV', parent: 'PROJ-1' });
+  assert.strictEqual(j.created()[0].customfield_10050, 'the system must import CSV');
 });
 
 test('config set tracker jira picks the adapter with its tracker.* options', () => {

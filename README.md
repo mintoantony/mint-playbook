@@ -227,7 +227,8 @@ The playbook follows your team's git conventions through nine config keys
 
 - **Branch name.** `branchPrefix` (default `playbook/`) gives `<prefix><slug>`. `branchTemplate`,
   when set, wins: placeholders `{prefix}`, `{slug}` (required) and `{key}`, for example
-  `feature/{key}-{slug}`. `{key}` is a tracker key; it is empty for now, and an empty `{key}` takes
+  `feature/{key}-{slug}`. `{key}` is the tracker issue the work starts from, given as
+  `--key PROJ-123` (or `--key 42`) to `init` or `feature new`. Without `--key` it is empty, and an empty `{key}` takes
   the `-` or `_` after it along (`feature/{key}-{slug}` gives `feature/<slug>`). The name is fixed
   when the feature is created (`init`, `feature new`) and stored in the state, so changing the
   config later does not rename an existing feature's branch. `status` prints it.
@@ -412,7 +413,7 @@ Questions to you are always asked in the main session, because subagents cannot 
 | H3 | PreToolUse, shared entry with H2 | Test lock. For a bug-fix task, once the failing test is committed, it denies edits to that test: "fix the code, not the test". With `tdd` set to `strict`, it also denies edits to the task's other files until `proof --red` records a red run of its named tests. |
 | H4 | PreToolUse, shared entry with H2 | Secret guard. It denies content that looks like a key or token, and gives a best-effort deny when reading `.env*` or `secrets/**`. |
 | H5 | PostToolUse `Edit\|Write\|MultiEdit` | Runs the configured `lint` on the changed file only (not on files outside the worktree or under `docs/playbook/`). If lint fails, Claude gets the output and fixes it. It also records the last edit time for H8. |
-| H7 | PreToolUse `mcp__.*deploy.*__release` | Release gate. Dev is allowed and staging asks you. Prod is denied unless the `review` and `release` gates are approved, the last `release` approval was made by a person (not a policy), and `release/approved-changes.json` lists a ticket that matches the version. |
+| H7 | PreToolUse `mcp__.*deploy.*__release` | Release gate. Dev is allowed and staging asks you. Prod is denied unless the `review` and `release` gates are approved, the last `release` approval was made by a person (not a policy), and `release/approved-changes.json` lists a ticket that matches the version. With `tracker.changeStatuses` set, the ticket must also be a JIRA issue in one of those statuses (fails closed). |
 | H8 | SubagentStop | A builder cannot stop until a passing proof run (`playbook.js proof`) is recorded after its last edit. |
 | H9 | PreToolUse `Bash\|PowerShell` | **Shell write guard.** It applies H2's always-deny set, H3's test lock and H2's gate and ownership rules to the files a shell command writes. It covers redirects (`>`, `>>`, `&>`, `>&`), `tee`, `cp`, `mv`, `rm`, `touch`, `truncate`, `sed -i`, `perl -i`, `dd of=`, `find -delete`, the PowerShell `Set-Content`, `Add-Content`, `Out-File`, `New-Item`, `Remove-Item`, `Copy-Item`, `Move-Item` and `Rename-Item` cmdlets and their aliases, and `[IO.File]::Write*`/`Append*`. Text in quotes, PowerShell here-strings, comments and heredoc bodies is not a command, so commit messages pass. Git Bash paths (`/d/repo/...`) are read as Windows paths. Paths outside the repository and under `.git/` pass, and creating a directory is not checked. It is **best effort**: a path in a variable or a substitution is not resolved (only a command that names `.playbook` is then denied), and writes made through `xargs`, `eval`, interpreters (`node -e`, `python -c`) or `git` itself are not seen. The sandbox is the boundary. |
 | H10 | PreToolUse `*` | **Headless stop.** Does nothing interactively. In a headless run it applies the kill switch and fail-closed rules to every tool, including those no other hook matches (see Headless runs). |
@@ -753,8 +754,20 @@ behind it: GitHub (#4), JIRA (#5) and more (#6).
   `tracker.epicType`, `tracker.requirementType`, `tracker.taskType` (defaults `Epic`, `Story`,
   `Sub-task`), `tracker.labels` and `tracker.components` (comma-separated), and the status names
   `tracker.inProgress` (default `In Progress`) and `tracker.done` (default `Done`).
+  `tracker.acceptanceField` (for example `customfield_10050`) also puts each requirement's text,
+  its acceptance criterion, in that field of its Story. The playbook has no story points, so none are sent.
   - Gate requests, approvals, rejections (with the reason), reopens and the release are commented
-    on the Epic.
+    on the Epic, and so is the pull request link (`tracker pr <url>`, which the `release-gate`
+    skill runs after `gh pr create`).
+  - **Keys in git.** Task commits carry `Refs PROJ-4` (the task's key); `pr title` puts the Epic's
+    key before the feature title, and `pr body` adds a `Refs` line for the Epic and each Story, so
+    JIRA's development panel links the PR. Give `--key PROJ-123` to `init` or `feature new` to
+    put a key in the branch name through `branchTemplate`'s `{key}`.
+  - **Change tickets at the release gate (optional).** `config set tracker.changeStatuses
+    "Approved,Scheduled"` makes hook H7 also ask JIRA for the status of the production release's
+    `ticket` (from `release/approved-changes.json`) and deny unless it is one of those statuses.
+    It fails closed: with the option set, a production release is denied when JIRA does not answer
+    or the tracker is not `jira`. Unset (the default), the ticket is matched against the file only.
   - Approving the tasks gate moves the Epic and its Sub-tasks to `inProgress`; a done task gets a
     comment and moves to `done`; the release moves the Epic and Stories to `done`. Transitions are
     found by name (the transition's or its target status's). A name the workflow does not offer
@@ -773,7 +786,7 @@ behind it: GitHub (#4), JIRA (#5) and more (#6).
   The keys are kept in `.playbook/tracker.json`, so running it again never creates a duplicate.
   `--dry-run` prints the plan and sends nothing.
 - **Events.** `request`, `approve`, `reject` and `reopen` on a gate, `task-done` (a task merged
-  into the feature branch) and `release` are sent to `onEvent` after the state is saved. Each
+  into the feature branch), `release` and `pr` (`tracker pr <url>`) are sent to `onEvent` after the state is saved. Each
   event carries the feature's tracker keys.
 - **Failure policy.** A tracker failure never blocks the playbook. The command warns, records a
   pending entry in `.playbook/tracker.json` (`tracker pending` lists them), and continues. The
@@ -788,7 +801,9 @@ these commands. They use the `gh` CLI and its login.
 
 - **`pr body`** prints `release-notes.md`, then a `Closes #n` line for each requirement issue
   in `.playbook/tracker.json` and for the queue issue the feature came from. Merging the PR closes
-  them. Task issues are closed as each task is done.
+  them. Task issues are closed as each task is done. With JIRA it prints a `Refs <KEY>` line for
+  the Epic and each Story instead. **`pr title`** prints the PR title (the Epic's JIRA key, then
+  the feature title).
 - **Task commits** carry a `Refs #n` body line when the task has an issue (`task message` prints
   it; squash merges add it too). The subject is unchanged.
 - **`pr checks [--wait <min>]`** reads the PR's checks and polls until none is pending, for at
