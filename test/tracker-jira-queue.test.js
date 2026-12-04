@@ -16,7 +16,7 @@ const CLOUD = { JIRA_BASE_URL: 'https://acme.atlassian.net', JIRA_EMAIL: 'me@acm
 const AC = 'customfield_10050';
 
 // Issues in memory: { key, summary, description, ac, labels, status, comments, properties, creator }.
-function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false, failCommentRead = false } = {}) {
+function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false, failCommentRead = false, failComment = () => false } = {}) {
   const calls = [];
   const issues = seed.map((i) => ({ labels: ['agent-ready'], status: 'To Do', comments: [], properties: {}, creator: { accountId: 'someone' }, description: '', ...i }));
   let n = 100;
@@ -42,6 +42,7 @@ function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false, failC
     const sub = m[2] || '';
     if (sub === '/comment') {
       if (req.method === 'GET') return failCommentRead ? ok({ errorMessages: ['Internal error'] }, 500) : ok({ comments: i.comments, total: i.comments.length });
+      if (failComment(body.body)) return ok({ errorMessages: ['Internal error'] }, 500);
       beforeComment(i, body.body);
       i.comments.push({ body: body.body });
       return ok({ id: String(i.comments.length) }, 201);
@@ -54,7 +55,7 @@ function fakeQueue(seed = [], { beforeComment = () => {}, failPut = false, failC
     if (req.method === 'PUT') {
       if (failPut) return ok({ errorMessages: ['You do not have permission to edit issues'] }, 403);
       for (const op of body.update.labels) {
-        if (op.add) i.labels.push(op.add);
+        if (op.add && !i.labels.includes(op.add)) i.labels.push(op.add); // JIRA labels are a set
         if (op.remove) i.labels = i.labels.filter((l) => l !== op.remove);
       }
       return { status: 204, text: '' };
@@ -117,6 +118,88 @@ test('jira queue claim race: the first claim marker wins, and the loser moves no
   assert.strictEqual(adapter(w).queue.claim('PROJ-1', 'runner-1'), false);
   const v = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [{ body: '[playbook-claim:runner-0]' }, { body: '[playbook-release:runner-0]' }] }]);
   assert.strictEqual(adapter(v).queue.claim('PROJ-1', 'runner-1'), true);
+});
+
+// Orderings of two or three runners on one issue. A runner's claim is: pre-check the labels,
+// post its marker, add the label, read the comments. "Raced past the pre-check" is simulated by
+// clearing the label before its claim, as if its pre-check ran before the label landed.
+const CL = (r) => ({ body: `Claimed by a mint-playbook runner. [playbook-claim:${r}]` });
+const RL = (r) => ({ body: `The claim is withdrawn. [playbook-release:${r}]` });
+const removes = (j, from) => j.calls.slice(from).filter((c) => c.method === 'PUT' && c.body.update.labels.some((op) => op.remove));
+
+test('jira claim ordering: A wins, B loses and withdraws without touching the label, A releases, C wins', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A' }]);
+  const a = adapter(j).queue;
+  const i = j.issues[0];
+  assert.strictEqual(a.claim('PROJ-1', 'A'), true);
+  i.labels = ['agent-ready']; // B raced past the pre-check
+  const from = j.calls.length;
+  assert.strictEqual(a.claim('PROJ-1', 'B'), false);
+  assert.deepStrictEqual(removes(j, from), [], 'the loser never removes the label');
+  assert.deepStrictEqual(i.labels, ['agent-ready', 'in-progress']);
+  assert.deepStrictEqual(i.comments.slice(-1), [RL('B')], 'the loser withdraws its marker at once');
+  // A still holds it: D, racing too, loses (and its claim puts back any label dropped meanwhile).
+  i.labels = ['agent-ready'];
+  assert.strictEqual(a.claim('PROJ-1', 'D'), false);
+  assert.deepStrictEqual(i.labels, ['agent-ready', 'in-progress']);
+  // A gives up: no claim is left, so the label goes and C wins.
+  a.release('PROJ-1', 'A');
+  assert.deepStrictEqual(i.labels, ['agent-ready']);
+  assert.strictEqual(a.claim('PROJ-1', 'C'), true);
+});
+
+test('jira claim ordering: A releases before B\'s withdrawal lands; the label stays until the last claim goes', () => {
+  // cA cB, A read and won, B read and lost; then A releases before B posts its withdrawal.
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A', labels: ['agent-ready', 'in-progress'], comments: [CL('A'), CL('B')] }]);
+  const a = adapter(j).queue;
+  const i = j.issues[0];
+  a.release('PROJ-1', 'A');
+  assert.deepStrictEqual(i.labels, ['agent-ready', 'in-progress'], 'B still stands, so A leaves the label');
+  a.release('PROJ-1', 'B'); // B's withdrawal lands
+  assert.deepStrictEqual(i.labels, ['agent-ready'], 'the last withdrawal drops it');
+  assert.strictEqual(a.claim('PROJ-1', 'C'), true);
+});
+
+test('jira claim ordering: C claims between A\'s release and B\'s withdrawal; nothing is left stuck', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A', labels: ['agent-ready'], comments: [CL('A'), CL('B'), RL('A')] }]);
+  const a = adapter(j).queue;
+  const i = j.issues[0];
+  assert.strictEqual(a.claim('PROJ-1', 'C'), false, 'B\'s marker still stands');
+  assert.deepStrictEqual(i.labels, ['agent-ready', 'in-progress'], 'C leaves the label while B stands');
+  a.release('PROJ-1', 'B');
+  assert.deepStrictEqual(i.labels, ['agent-ready'], 'B, last to withdraw, finds no holder and drops the label');
+  assert.strictEqual(a.claim('PROJ-1', 'D'), true);
+});
+
+test('jira claim ordering: a plain release frees every claim before it, never one after it', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A', labels: ['agent-ready'], comments: [CL('A'), CL('B'), { body: '[playbook-release]' }, CL('E')] }]);
+  assert.strictEqual(adapter(j).queue.claim('PROJ-1', 'C'), false, 'E, after the release, holds it');
+  const k = fakeQueue([{ key: 'PROJ-1', summary: 'A', labels: ['agent-ready'], comments: [CL('A'), CL('B'), { body: '[playbook-release]' }] }]);
+  assert.strictEqual(adapter(k).queue.claim('PROJ-1', 'C'), true);
+  // A release of one runner leaves the claims of others, before and after it.
+  const m = fakeQueue([{ key: 'PROJ-1', summary: 'A', labels: ['agent-ready'], comments: [CL('A'), RL('B'), CL('B')] }]);
+  assert.strictEqual(adapter(m).queue.claim('PROJ-1', 'C'), false, 'A holds it');
+});
+
+test('jira claim ordering: a label dropped under a live holder is put back by the next claim, which loses', () => {
+  // A withdrawer read "no holder" just before D claimed, so its label removal took D's label.
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A', labels: ['agent-ready'], comments: [CL('B'), RL('B'), CL('D')] }]);
+  const i = j.issues[0];
+  assert.strictEqual(adapter(j).queue.claim('PROJ-1', 'E'), false);
+  assert.deepStrictEqual(i.labels, ['agent-ready', 'in-progress']);
+  assert.deepStrictEqual(i.comments.slice(-1), [RL('E')]);
+});
+
+test('jira claim ordering: a loser whose withdrawal cannot be posted returns false and leaves the winner\'s label', () => {
+  const j = fakeQueue([{ key: 'PROJ-1', summary: 'A', comments: [CL('A')] }], { failComment: (b) => /playbook-release:B/.test(b) });
+  const i = j.issues[0];
+  assert.strictEqual(adapter(j).queue.claim('PROJ-1', 'B'), false);
+  assert.deepStrictEqual(i.labels, ['agent-ready', 'in-progress']);
+  // Its marker then outlives A's release (README: a person posts [playbook-release]); a plain release frees it.
+  adapter(j).queue.release('PROJ-1', 'A');
+  assert.deepStrictEqual(i.labels, ['agent-ready', 'in-progress']);
+  adapter(j).queue.release('PROJ-1');
+  assert.strictEqual(adapter(j).queue.claim('PROJ-1', 'C'), true);
 });
 
 test('jira queue claim: a failed label edit withdraws the claim marker and throws', () => {

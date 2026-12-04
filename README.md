@@ -493,6 +493,9 @@ write state itself.
     other runner moves on.
   - On JIRA, the same with a visible `[playbook-claim:<runner>]` comment (JIRA shows HTML
     comments as text) and the `in-progress` label; the winner moves the issue to `inProgress`.
+    A loser, or a runner whose claim fails, posts `[playbook-release:<runner>]` at once, which
+    withdraws its own claim only. It drops the label only when no claim is left standing, so the
+    winner keeps it. A plain `[playbook-release]` (a question, or a person) frees every claim.
   - Locally, a claim is a file created in `.playbook/queue/`, which only one runner can create.
 - **Triage.** One `claude -p` session reads the item and answers with its kind (`feature`,
   `bugfix` or `maintenance`) and risk tier. The runner starts feature `issue-<n>` (or `q-<key>`)
@@ -559,7 +562,9 @@ write state itself.
   Locally, an item stays in `queue.md` until a person removes it, so `queue add` will not file the
   same title again until then. On GitHub and JIRA, claim and release markers are matched in
   comments from any author, so anyone who can comment can block an item with a fake claim (or
-  release a claim with a fake release); a person then removes the comment.
+  release a claim with a fake release); a person then removes the comment. On JIRA, a runner that
+  cannot post its withdrawal leaves its marker standing; a person frees the item by commenting
+  `[playbook-release]` and removing `in-progress`.
 
 ### Bug fast lane
 
