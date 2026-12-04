@@ -505,8 +505,8 @@ these:
   **Tests and proofs in a headless stage.** The runner runs `suite baseline|check` and `proof`
   for the stage and records the result itself, so the agent cannot forge it. The test or proof
   command runs inside Claude Code's sandbox runtime, `srt`
-  (`npm install -g @anthropic-ai/sandbox-runtime`, Apache-2.0; on Linux it needs `bubblewrap`
-  and `socat`). There the command:
+  (`npm install -g @anthropic-ai/sandbox-runtime`, Apache-2.0; on Linux it needs `bubblewrap`,
+  `socat` and `ripgrep`). There the command:
   - may write only the worktree and the temp directory;
   - cannot write `.playbook/`, the policy file, `release/approved-changes.json`,
     `docs/playbook/`, the project's Claude settings or a `protected` path, in the main checkout
