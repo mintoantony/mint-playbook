@@ -115,7 +115,7 @@ test('queue.md keys that fold alike are refused; headless agents cannot reach th
   assert.throws(() => q.parse('## Q_1: a\n## Q-1: b\n'), /two items/);
   assert.ok(require('../lib/relay').refusal(['queue']));
   assert.ok(require('../lib/preflight').ALWAYS_DENY.includes('docs/playbook/queue.md'));
-  assert.match(require('../lib/guards').decideAlwaysDeny({ relMain: 'docs/playbook/Queue.md', relWt: null }), /work queue/);
+  assert.match(require('../lib/guards').decideAlwaysDeny({ relMain: 'docs/playbook/queue.md', relWt: null }), /work queue/);
 });
 
 test('github queue: a claim whose label edit fails withdraws its marker', () => {
