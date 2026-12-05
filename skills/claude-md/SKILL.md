@@ -83,8 +83,9 @@ Tell the user the CI/CD variables each chosen file names in its header (`ANTHROP
   - `pipelines: pull-requests:`: With an existing `pull-requests:` section, append the new `- step:` references to the end of every pattern's list, `'**'` included, so the steps run whichever pattern a pull request's source branch matches. Add a `'**'` pattern when there is none. Never write a second `pull-requests:` or `pipelines:` key. Without a `pull-requests:` section, add the template's under the existing `pipelines:`.
   - `branches:` and `custom:`: When `pipelines: branches:` already has an entry for the default branch, leave it as it is and do not add the template's. Add `evals-nightly` under an existing `custom:`.
   - Name clashes: a step anchor (`tests`, `policy-check`, `claude-review`, `claude-review-post`, `evals`), a step `name:` with one of those names, or a custom pipeline named `evals-nightly` already in the file: skip that template step and its references, and tell the user. Skip `claude-review-post` whenever `claude-review` is skipped.
+  - Keep each template step's `auth: system: scopes:` block as it is. Do not change the project's own steps; tell the user that a step with no `auth:` block gets Bitbucket's broad default scopes until 2027-04-30.
 
-Tell the user the variables the template names in its header: the secured repository variable `ANTHROPIC_API_KEY`, and for the review a Test deployment environment named `claude-review` with the secured deployment variable `BITBUCKET_REVIEW_TOKEN`.
+Tell the user the variable the template names in its header: the secured repository variable `ANTHROPIC_API_KEY`. The review comment needs no secret: the post step uses its own `$BITBUCKET_OAUTH_TOKEN`.
 
 Skip any file whose target already exists in the project root (for example `.github/workflows/evals.yml`, `.gitlab/ci/evals.yml` or `evals/run-evals.js`; the root `bitbucket-pipelines.yml` is merged, not skipped) and tell the user which were skipped. Declined choices are not written.
 

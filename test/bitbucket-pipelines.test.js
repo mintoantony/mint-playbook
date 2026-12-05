@@ -59,35 +59,49 @@ test('no pull request text in a script, only ids', () => {
   assert.ok(!/BITBUCKET_BRANCH|BITBUCKET_COMMIT_MESSAGE/.test(text.replace(/^#.*$/gm, '')));
 });
 
-test('claude-review: read-only tools, budget, turn and time caps, and it refuses the write token', () => {
+// The scopes a step's `auth: system: scopes:` list names (a missing block means Bitbucket's broad defaults).
+const scopesOf = (body) => {
+  const m = body.match(/^ {8}auth:\n {10}system:\n {12}scopes:\n((?: {14}- \S+.*\n)+)/m);
+  return m && [...m[1].matchAll(/- (\S+)/g)].map((x) => x[1]);
+};
+
+test('claude-review: read-only tools, budget, turn and time caps', () => {
   const r = steps['claude-review'];
   assert.match(r, /--tools "Read,Grep,Glob"/);
   assert.ok(!/Bash|Edit|Write/.test(r.match(/--tools "([^"]*)"/)[1]));
   assert.match(r, /--max-budget-usd "\$\{CLAUDE_REVIEW_MAX_USD:-2\}"/);
   assert.match(r, /--max-turns \d+/);
   assert.match(r, /^ {8}max-time: 30$/m);
-  assert.match(r, /if \[ -n "\$\{BITBUCKET_REVIEW_TOKEN:-\}" \]; then/);
   assert.match(r, /^ {10}- review\.md$/m, 'review.md is an artifact');
 });
 
-test('only the post step has a deployment and the token, and it has no Claude and no clone', () => {
+test('every step lists its token scopes; only the post step can write, and only pull requests', () => {
+  assert.ok(!/deployment:/.test(text), 'no deployment environment (later deployments halt)');
+  assert.ok(!text.includes('BITBUCKET_REVIEW_TOKEN'));
   for (const [anchor, body] of Object.entries(steps)) {
-    if (anchor === 'claude-review-post') continue;
-    assert.ok(!/deployment:/.test(body), `${anchor} has a deployment`);
-    if (anchor !== 'claude-review') assert.ok(!body.includes('BITBUCKET_REVIEW_TOKEN'), `${anchor} names the token`);
+    const scopes = scopesOf(body);
+    assert.ok(scopes && scopes.length, `${anchor} has no auth scopes block`);
+    for (const s of scopes) assert.match(s, /^(read|write):[a-z]+:bitbucket$/, `${anchor} ${s}`);
+    if (anchor === 'claude-review-post') {
+      assert.deepEqual(scopes, ['read:pullrequest:bitbucket', 'write:pullrequest:bitbucket']);
+    } else {
+      assert.ok(scopes.every((s) => s.startsWith('read:')), `${anchor} has a write scope`);
+    }
   }
   const p = steps['claude-review-post'];
-  assert.match(p, /^ {8}deployment: claude-review$/m);
-  assert.match(p, /enabled: false/);
-  assert.match(p, /process\.env\.BITBUCKET_REVIEW_TOKEN/);
+  assert.match(p, /^ {8}clone:\n {10}enabled: false/m);
+  assert.match(p, /process\.env\.BITBUCKET_OAUTH_TOKEN/);
   assert.ok(!/claude /.test(p) && !/claude-code/.test(p), 'no Claude in the post step');
   assert.match(p, /JSON\.stringify\(\{ content: \{ raw: body \} \}\)/, 'the body is JSON-encoded by node');
   assert.match(p, /readFileSync\("review\.md"/);
   assert.ok(!/\$\(cat|"\$\(</.test(p), 'the body never passes through the shell');
 });
 
-test('the Claude step fails, without printing it, when review.md holds the API key', () => {
-  assert.match(steps['claude-review'], /if grep -qF "\$ANTHROPIC_API_KEY" review\.md; then echo "[^"$]*" >&2; exit 1; fi/);
+test('the Claude step fails, without printing them, when review.md holds the API key or the step token', () => {
+  const r = steps['claude-review'];
+  assert.match(r, /for s in "\$\{ANTHROPIC_API_KEY:-\}" "\$\{BITBUCKET_OAUTH_TOKEN:-\}"; do/);
+  // `-n` first: an empty secret would make `grep -qF ""` match every file.
+  assert.match(r, /if \[ -n "\$s" \] && grep -qF "\$s" review\.md; then echo "[^"$]*" >&2; exit 1; fi/);
 });
 
 test('fork wording quotes Atlassian and names write access as the boundary', () => {
@@ -97,6 +111,8 @@ test('fork wording quotes Atlassian and names write access as the boundary', () 
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').replace(/\s+/g, ' ');
   assert.ok(readme.includes('### Bitbucket Pipelines'));
   assert.ok(readme.includes("Pull requests from a forked repository don't trigger the pipeline"));
+  assert.ok(!readme.includes('BITBUCKET_REVIEW_TOKEN') && !readme.includes('deployment: claude-review'));
+  assert.ok(readme.includes('https://api.bitbucket.org/schemas/pipelines-configuration'), 'the schema is cited');
 });
 
 test('the installed bitbucket-pipelines.yml is a control path', () => {
@@ -114,7 +130,8 @@ test('claude-md merges into an existing bitbucket-pipelines.yml without breaking
     'With an existing `pull-requests:` section, append the new `- step:` references to the end of every pattern\'s list',
     'Never write a second `pull-requests:` or `pipelines:` key',
     'skip that template step and its references, and tell the user',
-    'BITBUCKET_REVIEW_TOKEN',
+    '`auth: system: scopes:`',
   ]) assert.ok(s.includes(x), x);
+  assert.ok(!s.includes('BITBUCKET_REVIEW_TOKEN') && !s.includes('Deployments'));
   assert.ok(fs.readFileSync(T('evals/SKILL.md'), 'utf8').includes('templates/bitbucket/bitbucket-pipelines.yml'));
 });
