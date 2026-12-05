@@ -32,7 +32,7 @@ See `templates/evals/example-eval.json`.
 Copy from this skill's `templates/` directory:
 
 - `templates/evals/*` to `evals/` (`run-evals.js`, `check.js`, `example-eval.json`). The scripts have no dependencies and do not need the plugin.
-- `templates/workflows/evals.yml` to `.github/workflows/evals.yml`. On GitLab CI instead: `templates/gitlab/evals.yml` to `.gitlab/ci/evals.yml`, included from the root `.gitlab-ci.yml` (`include: - local: .gitlab/ci/evals.yml`; the `mint-playbook:claude-md` skill writes that file), and the `ANTHROPIC_API_KEY` CI/CD variable, masked.
+- `templates/workflows/evals.yml` to `.github/workflows/evals.yml`. On GitLab CI instead: `templates/gitlab/evals.yml` to `.gitlab/ci/evals.yml`, included from the root `.gitlab-ci.yml` (`include: - local: .gitlab/ci/evals.yml`; the `mint-playbook:claude-md` skill writes that file), and the `ANTHROPIC_API_KEY` CI/CD variable, masked. On Bitbucket Pipelines instead: the `evals` step and the `evals-nightly` custom pipeline of `../claude-md/templates/bitbucket/bitbucket-pipelines.yml`, in the root `bitbucket-pipelines.yml` (the `mint-playbook:claude-md` skill writes or merges that file), and the `ANTHROPIC_API_KEY` repository variable, secured.
 
 Delete `example-eval.json` once the project has real evals. Add the `ANTHROPIC_API_KEY` repository secret.
 
