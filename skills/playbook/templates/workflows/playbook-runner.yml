@@ -126,7 +126,9 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GH_TOKEN: ${{ github.token }} # read-only; not passed to Claude
-        run: node "$GITHUB_WORKSPACE/plugin/bin/playbook.js" run --once --no-publish
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo '::error::the ANTHROPIC_API_KEY secret is empty or missing'; exit 1; fi
+          node "$GITHUB_WORKSPACE/plugin/bin/playbook.js" run --once --no-publish
       - name: Pack the state and the hand-off
         if: always() && steps.run.outcome != 'skipped'
         working-directory: work

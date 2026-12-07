@@ -66,6 +66,9 @@ if (mode === 'intent') {
   process.exit(0);
 } else if (mode === 'fail') {
   process.exit(3);
+} else if (mode === 'autherr') {
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Fix external API key', total_cost_usd: 0 }));
+  process.exit(1);
 }
 process.stdout.write(JSON.stringify({ result, total_cost_usd: cost, is_error: false }));
 `;
@@ -157,6 +160,13 @@ test('an unclear queue item parks for a person, with no feature and no guess', (
   assert.strictEqual(s.st().features['q-q1'], undefined);
   assert.match((await s.cli('queue')).out, /needs a person Q1: Which database/);
   assert.match((await s.cli('run', '--once')).out, /queue is empty/, 'a parked item is not taken again');
+}));
+
+test('a failed triage names the error Claude gave, not its "success" subtype', () => withSetup(async (s) => {
+  queued(s);
+  s.stage('autherr');
+  const r = await s.cli('run', '--once');
+  assert.match(r.out, /Triage failed \(Invalid API key · Fix external API key\)/, r.out);
 }));
 
 test('a queue error ends the run like an empty queue, and a feature that cannot start parks the item', () => withSetup(async (s) => {
