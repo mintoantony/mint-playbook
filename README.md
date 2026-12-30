@@ -39,7 +39,7 @@ The playbook:
 
 1. Runs `git init` and makes an initial commit if the folder is not a repository yet (it asks
    first).
-2. Creates the playbook state (`.playbook/`, gitignored) and a feature slug such as
+2. Confirms optional WCAG testing (off by default), then creates the playbook state (`.playbook/`, gitignored) and a feature slug such as
    `csv-to-json-cli`.
 3. Asks you questions one at a time, drafts `docs/playbook/<slug>/intent.md`, has a fresh
    `doc-reviewer` review it and fixes what it finds, then stops:
@@ -54,6 +54,10 @@ To reject, type:   /mint-playbook:reject intent "<what to change>"
 Read the document, then type one of the two commands. After an approval the playbook goes on to
 the next step. Run `/mint-playbook:playbook` with no idea at any time to resume where you
 stopped. It reads the state, so a new session works too.
+
+### Optional WCAG tests
+
+Confirm once at project initialization. Press Enter at the interactive prompt to confirm off. For non-interactive initialization pass `--wcag off` or `--wcag on` to `init` or the first `queue start`. Without a choice the CLI stops before creating state or claiming an issue. Check the project setting with `playbook.js config get wcagTests` and change it with `playbook.js config set wcagTests on` or `off`. The setting guides new test plans. It does not disable existing checks or certify compliance.
 
 ## Stages and gates
 

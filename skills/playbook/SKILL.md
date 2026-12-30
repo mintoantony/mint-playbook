@@ -46,6 +46,12 @@ For every new or changed user experience, including bug fixes, copy, navigation,
 4. If evidence is missing, ambiguous or rejected, pause the affected work. In headless mode return a QUESTION for the owner. Obtain fresh approval after a design change or expanded scope. Fixing implementation drift back to the approved mockup stays within scope.
 5. Compare the result to that revision before merge. Screenshots and test results supplement the approval.
 
+### WCAG testing at project initialization
+
+Ask once before initializing a project, including an initial bug or tracker item. "Enable optional WCAG tests for this project? Off (default) or on?" Wait for the owner's explicit choice. Silence does not confirm the default. Pass --wcag off or --wcag on to init or the first queue start. In unattended mode pause with a QUESTION if no choice is available.
+
+For later features read playbook.js config get wcagTests. Only on enables additional WCAG test tooling, tasks, proof commands and CI checks. When off, omit those additions. Keep accessible design, existing tests, required project checks and any mandatory compliance obligations intact. Never claim a WCAG pass from a skipped check.
+
 ## 1. Start
 
 Run `playbook.js next --json` and branch on the result.
@@ -67,11 +73,11 @@ Run `playbook.js next --json` and branch on the result.
   - **slug**: 2 to 4 lowercase words joined by dashes, from the idea (`a CLI that converts CSV to JSON` → `csv-to-json-cli`).
   - **title**: the idea as a short phrase (`CSV to JSON CLI`).
 
-  Run `playbook.js init <slug> --title "<title>"`, then commit `.gitignore` if `git status --short` shows it changed (`git add .gitignore && git commit -m "chore: ignore playbook state"`). Tell the user the slug in one line and go to 2.
+  Confirm the WCAG choice above. Run `playbook.js init <slug> --title "<title>" --wcag <off|on>`, then commit `.gitignore` if `git status --short` shows it changed (`git add .gitignore && git commit -m "chore: ignore playbook state"`). Tell the user the slug in one line and go to 2.
 - **`no active feature`.** The user cleared it with `feature use --none`. With an idea in `$ARGUMENTS`, derive a slug and title (as above), run `playbook.js feature new <slug> --title "<title>"` and go to 2. With a slug, run `playbook.js feature use <slug>` and go to 2. With nothing, ask one question: continue one of the features (their slugs are the keys of `features` in `.playbook/state.json`), or build something new; then do as above.
 - **`state unreadable`.** Show the error and stop. The user fixes or removes `.playbook/state.json`.
 
-**A JIRA key.** When `$ARGUMENTS` is a JIRA issue key (`PROJ-123`: capitals, a dash, digits), the issue is the idea. If the active feature is not `done`, ask the continue-or-new question first. Then show the user this command to type at the prompt (a hook denies `queue start` to you, because it claims a tracker issue), with the plugin path and key filled in, and `--bug` added when the issue is a defect report:
+**A JIRA key.** When `$ARGUMENTS` is a JIRA issue key (`PROJ-123`: capitals, a dash, digits), the issue is the idea. If the active feature is not `done`, ask the continue-or-new question first. Then show the user this command to type at the prompt (a hook denies `queue start` to you, because it claims a tracker issue), with the plugin path and key filled in, the confirmed `--wcag off` or `--wcag on` for a new project only, and `--bug` added when the issue is a defect report:
 
 ```
 ! node "<skill base dir>/../../bin/playbook.js" queue start <KEY>

@@ -17,13 +17,14 @@ function read(command, slug) {
   }));
 }
 try {
+  const wcagTests = execFileSync(process.execPath, [cli, 'config', 'get', 'wcagTests'], { encoding: 'utf8' }).trim();
   const next = read('next', feature);
   const state = read('status', next.feature);
   const owners = Object.entries(state.tasks || {})
     .filter(([, t]) => ['dispatched', 'in-progress'].includes(t.status))
     .map(([id, {status, branch, worktree}]) => ({id, status, branch, worktree}));
   const gates = Object.fromEntries(Object.entries(state.gates).map(([k, v]) => [k, v.status]));
-  console.log(JSON.stringify({root, cli, next, gates, owners}, null, 2));
+  console.log(JSON.stringify({root, cli, next, gates, owners, wcagTests}, null, 2));
 } catch (err) {
   console.error('Cannot inspect shared playbook. Check the repository, installation and feature name.');
   process.exitCode = 1;

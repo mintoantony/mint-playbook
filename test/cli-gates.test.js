@@ -155,8 +155,9 @@ test('spawned process exit code', () => withRepo((d) => {
   const bad = spawnSync(process.execPath, [bin, 'bogus'], { cwd: d, encoding: 'utf8' });
   assert.strictEqual(bad.status, 1);
   assert.match(bad.stderr, /unknown command bogus/);
-  const ok = spawnSync(process.execPath, [bin, 'init', 'a', '--title', 'A'], { cwd: d, encoding: 'utf8' });
+  const ok = spawnSync(process.execPath, [bin, 'init', 'a', '--title', 'A', '--wcag', 'on'], { cwd: d, encoding: 'utf8' });
   assert.strictEqual(ok.status, 0, ok.stderr);
+  assert.equal(run(d, 'config', 'get', 'wcagTests').out.trim(), 'on');
 }));
 
 // ---- final review fixes ----

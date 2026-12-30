@@ -13,6 +13,8 @@ Use the feature slug explicitly when several features exist. If inspection fails
 
 Before implementation or review, read skills/clean-code/SKILL.md under the reported engine root. Apply its minimal comments, vendor guidance, SOLID and DRY rules throughout the task.
 
+At project initialization ask the owner once whether to enable optional WCAG tests (off by default). Wait for confirmation and pass the choice to the coordinator. For existing projects use the reported wcagTests value. Add optional checks only when on. Preserve existing requirements and tests.
+
 ## Concurrent work
 
 - Claude is the coordinator in mixed sessions. For unassigned work, provide read-only analysis, review or test planning. Do not take over a live worktree or reset anyone's status. A clean checkout or zero commits is not evidence of abandonment.
