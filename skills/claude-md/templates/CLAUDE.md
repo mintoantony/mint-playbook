@@ -18,6 +18,8 @@ If a test fails, fix the code, not the test.
 
 ## Conventions
 
+- Apply SOLID and DRY. Default to no comments except required documentation or brief explanations of non-obvious constraints. Verify the vendor’s recommended approach for the project version and cite it in the handoff.
+
 - <Naming, structure and style rules that differ from the language defaults.>
 - <Where tests live and how they are named.>
 

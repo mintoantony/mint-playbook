@@ -11,6 +11,8 @@ Run the bundled helper from the target repository or a linked worktree. Resolve 
 
 Use the feature slug explicitly when several features exist. If inspection fails, stop and report the reason. Do not initialize a second state store. Read the target repository's AGENTS.md if present, CLAUDE.md, REVIEW.md and the applicable documents under docs/playbook/<slug>. Use the shared engine's skills/<name>/SKILL.md for relevant procedures, resolving paths from the engine root. Claude slash commands, hooks and agent dispatch are not available automatically in Codex.
 
+Before implementation or review, read skills/clean-code/SKILL.md under the reported engine root. Apply its minimal comments, vendor guidance, SOLID and DRY rules throughout the task.
+
 ## Concurrent work
 
 - Claude is the coordinator in mixed sessions. For unassigned work, provide read-only analysis, review or test planning. Do not take over a live worktree or reset anyone's status. A clean checkout or zero commits is not evidence of abandonment.

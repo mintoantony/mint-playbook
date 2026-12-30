@@ -581,3 +581,18 @@ test('playbook-runner.yml installs as a control path, through the bootstrap', ()
   assert.equal(risk.floor(['.github/workflows/playbook-runner.yml']).controls, true);
   assert.ok(fs.readFileSync(path.join(ROOT, 'skills/claude-md/SKILL.md'), 'utf8').includes('../playbook/templates/workflows/playbook-runner.yml'));
 });
+
+test('Claude and Codex share comment, vendor, SOLID and DRY rules', () => {
+  const rules = read('skills/clean-code/SKILL.md');
+  assert.match(rules, /SOLID and DRY/);
+  assert.match(rules, /Default to no comments/);
+  assert.match(rules, /official vendor documentation/);
+  assert.match(rules, /installed or target version/);
+  assert.match(read('adapters/codex/mint-playbook/SKILL.md'), /skills\/clean-code\/SKILL.md/);
+  for (const file of ['CLAUDE.md', 'REVIEW.md']) {
+    const template = read('skills/claude-md/templates/' + file);
+    assert.match(template, /SOLID and DRY/);
+    assert.match(template, /comments/i);
+    assert.match(template, /vendor/i);
+  }
+});

@@ -9,6 +9,13 @@ Make the code easier to understand and safer to change while preserving its esta
 
 Adapted for mint-playbook from the clean-code skill (see [source-notes.md](references/source-notes.md)). Playbook additions: the three modes below, the scope rules for builders, and [solid.md](references/solid.md).
 
+## Required for every implementation and review
+
+- **Minimal comments.** Default to no comments. Use precise names and small functions. Omit file banners, change histories, task IDs, routine summaries and comments that restate the code. Keep required notices, directives and API documentation. Add one short explanation only when a constraint, safety risk or reason would otherwise be easy to miss. Keep longer explanations in project docs or the PR. Leave unrelated code alone.
+- **Vendor guidance.** Identify the installed or target version from the project. For each technology decision, verify the recommended approach against official vendor documentation for that version and platform. Use the supported API and defaults. Avoid deprecated patterns and unofficial workarounds. Record the source link and version in the plan or handoff, outside the code. If access is unavailable, use matching official local docs or ask the coordinator to verify. If guidance is silent, say so and follow established project conventions. If it conflicts with an approved requirement, flag the conflict before proceeding.
+- **SOLID and DRY.** Apply all five [SOLID principles](references/solid.md). Give each unit one reason to change, keep extensions isolated, preserve substitutability, expose small client-specific interfaces and keep business logic independent of infrastructure. Give each business rule one authoritative implementation. Reuse existing logic before creating a new abstraction. Similar syntax alone does not establish shared knowledge.
+- Before proof and during review, check the diff against all three rules. Remove redundant new comments, identify duplicated policy and SOLID violations, and verify version-specific recommendations. Report any unresolved deviation with its location and practical effect.
+
 ## Modes
 
 | Mode | Who | Scope | Action |
