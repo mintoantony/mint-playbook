@@ -25,7 +25,7 @@ test('switch only for a terminal limit, never for ordinary messages, cancellatio
 });
 
 async function fixture(t) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mint-switch-'));
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mint-switch-')));
   t.after(() => fs.rmSync(base, {recursive:true, force:true}));
   const root = path.join(base, 'project');
   const cwd = path.join(base, 'task');
@@ -35,7 +35,7 @@ async function fixture(t) {
   git('-C',root,'worktree','add','-b','feature-work',cwd);
   const f = state.newFeature('portal', 'Portal');
   for (const k of ['intent','spec','plan','tasks']) f.gates[k].status = 'approved';
-  f.tasks.T1 = {status:'in-progress', worktree:fs.realpathSync(cwd), branch:'feature-work'};
+  f.tasks.T1 = {status:'in-progress', worktree:fs.realpathSync.native(cwd), branch:'feature-work'};
   const store = st => {
     fs.mkdirSync(path.join(root,'.playbook'), {recursive:true});
     fs.writeFileSync(state.stateFile(root), JSON.stringify({activeFeature:'portal',features:{portal:st}}));
@@ -52,7 +52,7 @@ for (const [first, second] of [['claude','codex'], ['codex','claude']]) {
     const called = [];
     ctx.launchClient = async (client,prompt,dir) => {
       called.push(client);
-      assert.equal(dir, fs.realpathSync(ctx.cwd));
+      assert.equal(fs.realpathSync.native(dir), fs.realpathSync.native(ctx.cwd));
       if (client === first) {
         await assert.rejects(handoff(['run',second],ctx), /EEXIST/);
         await handoff(['send',second,'Proof passed. Review diff.'],ctx);
