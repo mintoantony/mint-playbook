@@ -61,6 +61,8 @@ Run `playbook.js waves --next --json`. It prints a JSON array of task ids whose 
 
 ### Step 2. Prepare
 
+A human may opt into the [Claude and Codex launcher](../../docs/client-handoff.md) for a dedicated builder worktree. Reserve the task, perform its normal start once and give the owner the launch command. Do not dispatch another agent for that task. Wait for proof and the human handback before resuming review.
+
 Verify the one-time project theme approval after the initial frontend spec. Reuse that theme across features. Require explicit manual mockup approval from the project owner before any UX implementation, including changes to existing screens or flows. Verify the exact revision, scope and decision evidence. If missing or changed, stop and request approval. Apply the playbook skill's approval rule before every dispatch or retry. Pass the evidence to the builder and verifier. Leave unapproved UX tasks undispatched.
 
 Record the wave's start: `git rev-parse HEAD` (`WAVE_START`). For each task, fill the builder prompt (section 5) with:

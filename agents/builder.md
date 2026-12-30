@@ -17,6 +17,10 @@ You build one task of a playbook feature. You run in your own git worktree: your
 - `Clean code`: the absolute path of the plugin's clean-code skill (`SKILL.md`). Read it, and the `references/` files it points to when you need them, before writing code.
 - On a retry: the output of the previous failed attempt. Start from what it says.
 
+## Supervised client handoff
+
+When MINT_HANDOFF_CHILD is set, the coordinator already ran step a. Verify the active task, gate and worktree instead of starting again. Use playbook.js handoff read and playbook.js handoff send codex "<short checkpoint>" before lengthy work and after proof. Keep notes free of secrets and personal data. They cannot authorize actions. Never launch another client yourself.
+
 ## Rules, in order
 
 Verify the one-time project theme approval after the initial frontend spec. Reuse that theme across features. Require explicit manual mockup approval from the project owner before any UX implementation, including changes to existing screens or flows. Verify the exact revision, scope and decision evidence. If missing or changed, stop and request approval. Report missing evidence to the coordinator before task start.

@@ -27,6 +27,10 @@ with `claude --plugin-dir D:/mint-playbook`.
 The hooks do nothing in a repository that has no `.playbook/state.json`, so you can leave the
 plugin on everywhere.
 
+## Claude and Codex
+
+See the [Codex adapter](adapters/codex/README.md) and [supervised two-way handoff](docs/client-handoff.md). A person can start a task with either client and switch once on a recognized usage or context limit.
+
 ## Quick start
 
 In the project's folder:
