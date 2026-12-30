@@ -422,3 +422,43 @@ test('on macOS overlap detection sees owns that differ only in case', () => {
     assert.strictEqual(tasksLib.conflicts(a, [a, b], {}).length, 0);
   } finally { Object.defineProperty(process, 'platform', real); }
 });
+
+test('Claude and Codex racing to start a task get one owner and one active file', async () => {
+  const d = setup(GOOD);
+  const wts = ['claude', 'codex'].map(name => d + '-' + name);
+  try {
+    for (const wt of wts) {
+      execFileSync('git', ['worktree', 'add', '-q', '--detach', wt], { cwd: d });
+    }
+    assert.equal(run(d, 'task', 'set', 'T0', 'dispatched').code, 0);
+    const start = require('node:util').promisify(require('node:child_process').execFile);
+    const results = await Promise.allSettled(wts.map(cwd =>
+      start(process.execPath, [require.resolve('../bin/playbook'), 'task', 'start', 'T0'], { cwd })));
+    const owner = results.findIndex(r => r.status === 'fulfilled');
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    assert.match(results[1 - owner].reason.stderr, /already claimed/);
+    assert.equal(path.resolve(stateOf(d).features.f.tasks.T0.worktree), path.resolve(wts[owner]));
+    const inspect = path.resolve(__dirname, '../adapters/codex/mint-playbook/inspect.js');
+    const snapshot = cwd => JSON.parse(execFileSync(process.execPath, [inspect, 'f'], { cwd }));
+    const before = stateOf(d);
+    const report = snapshot(wts[1 - owner]);
+    assert.deepEqual(report, snapshot(d));
+    assert.equal(report.owners.length, 1);
+    assert.equal(report.owners[0].id, 'T0');
+    assert.equal(path.resolve(report.owners[0].worktree), path.resolve(wts[owner]));
+    assert.deepEqual(stateOf(d), before);
+    const active = wt => path.join(wt, '.playbook', 'active-task.json');
+    assert.ok(!fs.existsSync(active(wts[1 - owner])));
+    const original = fs.readFileSync(active(wts[owner]), 'utf8');
+    assert.equal(run(wts[owner], 'task', 'start', 'T0').code, 1);
+    assert.equal(run(d, 'task', 'set', 'T0', 'dispatched').code, 1);
+    assert.equal(run(wts[owner], 'task', 'start', 'T1').code, 1);
+    assert.equal(fs.readFileSync(active(wts[owner]), 'utf8'), original);
+    assert.equal(run(wts[1 - owner], 'task', 'start', 'T1').code, 0);
+  } finally {
+    for (const wt of wts) {
+      if (fs.existsSync(wt)) execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: d });
+    }
+    clean(d);
+  }
+});

@@ -42,7 +42,7 @@ Run `playbook.js status --json` and look at `tasks`. For each task with status `
    - Red, and `HEAD` is `<AT>`: `git reset --hard <BEFORE>`, then `playbook.js task set <id> failed --branch <branch> --sha <branch tip>`, and clean up as in step 6.
    - Red, and other commits came after `<AT>`: stop and ask the user one question: revert the task (`git revert -m 1 <AT>` for a merge commit, `git revert --no-edit <BEFORE>..<AT>` for squash or rebase) and retry it (recommended), or keep it and continue.
 2. **Alive.** Its recorded `worktree` is listed in `git worktree list --porcelain` and `git rev-list --count HEAD..<branch>` prints 1 or more. Treat it as a builder result.
-3. **Not alive** (neither of the above): run `playbook.js task set <id> todo`. If its worktree is still listed, remove it and its branch as in step 6.
+3. **Unconfirmed owner** (neither of the above): zero commits and a clean tree do not prove abandonment. Check the issue, other sessions and worktrees, including Codex. Leave the claim and worktree intact until the owner confirms the task has been abandoned. Only then run `playbook.js task set <id> todo`. If its worktree is still listed, remove it and its branch as in step 6.
 
 Alive tasks form "wave 0": set `WAVE_START` to the current `git rev-parse HEAD`, and run section 3 steps 4 to 9 for them before the first new wave.
 
@@ -73,7 +73,7 @@ Record the wave's start: `git rev-parse HEAD` (`WAVE_START`). For each task, fil
 
 ### Step 3. Dispatch
 
-1. Run `playbook.js task set <id> dispatched` for every task in the wave.
+1. Run `playbook.js task set <id> dispatched` for every task in the wave. On a failed dispatch, do not launch a builder for that task. Refresh status and leave the existing owner alone.
 2. Send **one message** with one Agent call per task, all together, so the builders run in parallel:
    - `subagent_type: "mint-playbook:builder"`
    - `isolation: "worktree"`
