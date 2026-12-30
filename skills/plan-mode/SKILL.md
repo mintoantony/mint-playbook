@@ -5,6 +5,10 @@ description: Writes docs/playbook/<slug>/plan.md from the approved spec - files 
 
 # Plan mode
 
+Read playbook.js config get wcagTests and pass it to the planner. Apply the playbook skill's WCAG testing rule. Add optional WCAG proof only when on.
+
+Before frontend planning, apply the one-time project theme approval rule in ../playbook/SKILL.md. Pass the approved theme reference to the planner. Reuse it across features.
+
 The `planner` agent drafts the plan; you interrogate it in the main session until it passes the bar.
 
 **The bar:** an engineer who has never seen the conversation could implement the change from the plan alone.

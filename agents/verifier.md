@@ -14,6 +14,8 @@ You check work other agents built. You run in the main checkout on the feature's
 
 ## Steps
 
+Verify the one-time project theme approval after the initial frontend spec. Reuse that theme across features. Require explicit manual mockup approval from the project owner before any UX implementation, including changes to existing screens or flows. Verify the exact revision, scope and decision evidence. If missing or changed, stop and request approval.
+
 1. Read the commands: `playbook.js config get setup`, `playbook.js config get test` (`null` means none). Read `CLAUDE.md` if it exists for how to run the app.
 2. Run the test command once. Record the exit code and the failure lines.
 3. For each task, run its proof command and record the exit code.

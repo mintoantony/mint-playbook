@@ -39,7 +39,7 @@ The playbook:
 
 1. Runs `git init` and makes an initial commit if the folder is not a repository yet (it asks
    first).
-2. Creates the playbook state (`.playbook/`, gitignored) and a feature slug such as
+2. Confirms optional WCAG testing (off by default), then creates the playbook state (`.playbook/`, gitignored) and a feature slug such as
    `csv-to-json-cli`.
 3. Asks you questions one at a time, drafts `docs/playbook/<slug>/intent.md`, has a fresh
    `doc-reviewer` review it and fixes what it finds, then stops:
@@ -54,6 +54,10 @@ To reject, type:   /mint-playbook:reject intent "<what to change>"
 Read the document, then type one of the two commands. After an approval the playbook goes on to
 the next step. Run `/mint-playbook:playbook` with no idea at any time to resume where you
 stopped. It reads the state, so a new session works too.
+
+### Optional WCAG tests
+
+Confirm once at project initialization. Press Enter at the interactive prompt to confirm off. For non-interactive initialization pass `--wcag off` or `--wcag on` to `init` or the first `queue start`. Without a choice the CLI stops before creating state or claiming an issue. Check the project setting with `playbook.js config get wcagTests` and change it with `playbook.js config set wcagTests on` or `off`. The setting guides new test plans. It does not disable existing checks or certify compliance.
 
 ## Stages and gates
 
@@ -414,7 +418,7 @@ Questions to you are always asked in the main session, because subagents cannot 
 | H3 | PreToolUse, shared entry with H2 | Test lock. For a bug-fix task, once the failing test is committed, it denies edits to that test: "fix the code, not the test". With `tdd` set to `strict`, it also denies edits to the task's other files until `proof --red` records a red run of its named tests. |
 | H4 | PreToolUse, shared entry with H2 | Secret guard. It denies content that looks like a key or token, and gives a best-effort deny when reading `.env*` or `secrets/**`. |
 | H5 | PostToolUse `Edit\|Write\|MultiEdit` | Runs the configured `lint` on the changed file only (not on files outside the worktree or under `docs/playbook/`). If lint fails, Claude gets the output and fixes it. It also records the last edit time for H8. |
-| H7 | PreToolUse `mcp__.*deploy.*__release` | Release gate. Dev is allowed and staging asks you. Prod is denied unless the `review` and `release` gates are approved, the last `release` approval was made by a person (not a policy), and `release/approved-changes.json` lists a ticket that matches the version. With `tracker.changeStatuses` set, the ticket must also be a JIRA issue in one of those statuses (fails closed). |
+| H7 | PreToolUse `mcp__.*deploy.*__release` | Release gate. Dev is allowed. Test and staging require a [current threat check](skills/release-gate/threat-check.md) before asking you. Prod is denied unless the `review` and `release` gates are approved, the last `release` approval was made by a person (not a policy), and `release/approved-changes.json` lists a ticket that matches the version. With `tracker.changeStatuses` set, the ticket must also be a JIRA issue in one of those statuses (fails closed). |
 | H8 | SubagentStop | A builder cannot stop until a passing proof run (`playbook.js proof`) is recorded after its last edit. |
 | H9 | PreToolUse `Bash\|PowerShell` | **Shell write guard.** It applies H2's always-deny set, H3's test lock and H2's gate and ownership rules to the files a shell command writes. It covers redirects (`>`, `>>`, `&>`, `>&`), `tee`, `cp`, `mv`, `rm`, `touch`, `truncate`, `sed -i`, `perl -i`, `dd of=`, `find -delete`, the PowerShell `Set-Content`, `Add-Content`, `Out-File`, `New-Item`, `Remove-Item`, `Copy-Item`, `Move-Item` and `Rename-Item` cmdlets and their aliases, and `[IO.File]::Write*`/`Append*`. Text in quotes, PowerShell here-strings, comments and heredoc bodies is not a command, so commit messages pass. Git Bash paths (`/d/repo/...`) are read as Windows paths. Paths outside the repository and under `.git/` pass, and creating a directory is not checked. It is **best effort**: a path in a variable or a substitution is not resolved (only a command that names `.playbook` is then denied), and writes made through `xargs`, `eval`, interpreters (`node -e`, `python -c`) or `git` itself are not seen. The sandbox is the boundary. |
 | H10 | PreToolUse `*` | **Headless stop.** Does nothing interactively. In a headless run it applies the kill switch and fail-closed rules to every tool, including those no other hook matches (see Headless runs). |

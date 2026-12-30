@@ -50,9 +50,17 @@ function hook(script, input, env = {}) {
   return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
 }
 const HL = (d) => ({ PLAYBOOK_HEADLESS: '1', PLAYBOOK_HEADLESS_ROOT: d });
+function passSecurity(d) {
+  const report = {checkedAt: new Date().toISOString(), vendor: 'pass', kev: 'pass', dependencies: 'pass',
+    regression: 'pass', tests: 1, unresolved: 0};
+  fs.writeFileSync(path.join(d, 'security.cjs'), 'console.log(' + JSON.stringify(JSON.stringify(report)) + ')');
+  assert.equal(run(d, 'config', 'set', 'threatTest', 'node security.cjs').code, 0);
+  assert.equal(run(d, 'threat-check', 'staging', '--version', '1.0').code, 0);
+}
 const staging = (d) => ({ tool_name: 'mcp__deploy_staging__release', cwd: d, session_id: 's1', tool_input: { version: '1.0' } });
 
 test('an ask parks the item instead of waiting for a person', () => withRepo((d) => {
+  passSecurity(d);
   assert.strictEqual(hook('release-gate.js', staging(d)).permissionDecision, 'ask', 'interactive: asks');
   const o = hook('release-gate.js', staging(d), HL(d));
   assert.strictEqual(o.permissionDecision, 'deny');
@@ -69,6 +77,7 @@ test('an ask parks the item instead of waiting for a person', () => withRepo((d)
 
 test('the runner record never makes a person\'s own session headless', () => withRepo((d) => {
   headless.mark(d, 'run-1');
+  passSecurity(d);
   assert.strictEqual(hook('release-gate.js', staging(d)).permissionDecision, 'ask');
   headless.stop(d, 'x');
   const read = { tool_name: 'Read', cwd: d, tool_input: { file_path: path.join(d, 'README.md') } };

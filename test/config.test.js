@@ -64,3 +64,34 @@ test('config get prints one key or the whole file', () => withRepo((d) => {
   assert.equal(JSON.parse(run(d, 'config', 'get').out).format, 'npx prettier -w .');
   assert.equal(run(d, 'config', 'get', 'nope').code, 1);
 }));
+
+test('CLI init requires a WCAG decision, stores it once and preserves existing settings', () => withRepo(d => {
+  const cli = (...args) => require('node:child_process').spawnSync(process.execPath,
+    [require.resolve('../bin/playbook'), ...args], {cwd: d, encoding: 'utf8'});
+  assert.equal(run(d, 'config', 'set', 'test', 'npm test').code, 0);
+  assert.equal(cli('config', 'get', 'wcagTests').stdout.trim(), 'off');
+  assert.match(cli('queue', 'start', 'PB-123').stderr, /WCAG/);
+  const pending = cli('init', 'portal');
+  assert.notEqual(pending.status, 0);
+  assert.match(pending.stderr, /WCAG.*off/);
+  assert.equal(cli('init', 'portal', '--wcag', 'maybe').status, 1);
+  assert.ok(!fs.existsSync(path.join(d, '.playbook', 'state.json')));
+  assert.equal(cli('init', 'portal', '--wcag', 'off').status, 0);
+  assert.equal(cli('config', 'get', 'wcagTests').stdout.trim(), 'off');
+  assert.equal(cli('config', 'get', 'test').stdout.trim(), 'npm test');
+  assert.equal(cli('config', 'set', 'wcagTests', 'on').status, 0);
+  assert.equal(cli('feature', 'new', 'another').status, 0);
+  assert.equal(cli('config', 'get', 'wcagTests').stdout.trim(), 'on');
+  assert.equal(cli('config', 'set', 'wcagTests', 'maybe').status, 1);
+}));
+
+test('interactive init offers WCAG testing and Enter explicitly accepts off', () => withRepo(d => {
+  const bootstrap = "Object.defineProperty(process.stdin, 'isTTY', {value:true}); require('node:module').runMain()";
+  const result = require('node:child_process').spawnSync(process.execPath,
+    ['-e', bootstrap, require.resolve('../bin/playbook'), 'init', 'example'],
+    {cwd: d, input: '\n', encoding: 'utf8', timeout: 10000});
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /WCAG.*default off/);
+  const config = JSON.parse(fs.readFileSync(path.join(d, '.playbook', 'config.json'), 'utf8'));
+  assert.equal(config.wcagTests, 'off');
+}));

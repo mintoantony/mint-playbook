@@ -70,6 +70,7 @@ function handler(input) {
     slug: st.activeFeature,
     approvedChanges: approvedChanges(root),
     checkTicket: ticketCheck(root),
+    checkThreats: (env, version) => lib('cli/threat-check.js').verified(root, loc.wtRoot, env, version),
   });
   return hookio[r.decision](EVENT, r.reason);
 }

@@ -11,6 +11,10 @@ This skill's base directory is shown when it loads. Run the CLI as `node "<skill
 
 `playbook/<slug>` below is the default name of the feature branch. Use the `branch` that `playbook.js status --json` prints instead: a project's `branchPrefix` or `branchTemplate` config names it otherwise (for example `feature/<slug>`), and the git config key is then `branch.<that branch>.playbookBase`.
 
+## Before each test or staging deployment
+
+Run the [shared threat check](threat-check.md) on the exact candidate. Require a pass before requesting human confirmation, even if WCAG testing is off. Never substitute a mock report. If the check cannot run or the release tool lacks the guard, stop and report the blocker.
+
 ## 1. Orient
 
 1. Run `playbook.js next --json`. Note `feature` (the slug). `action` must be `write-release`; `rework` with `gate` `release` (the user rejected the notes: rewrite `release-notes.md` per `reason` in section 2, which commits it and runs `request release`); or `done` when the release gate is already approved (go to section 3). Anything else: tell the user what `next` says, run the `mint-playbook:playbook` skill and stop. A `playbook: ...` error: show it and stop.
@@ -82,7 +86,7 @@ Only when a pull request exists for `playbook/<slug>`.
 
 ## 5. Deploy gate (reference)
 
-The plugin's hook H7 matches tool names `mcp__.*deploy.*__release`. The environment comes from the server name: `deploy-dev` is allowed, `deploy-staging` asks the user, `deploy-prod` is denied unless the `review` and `release` gates are approved and `release/approved-changes.json` holds an entry whose `ticket` is non-empty and whose `ticket` and `version` match the call. Any other deploy server (no dev, staging or prod in its name) gets `ask`. The agent may act up to the production gate and cannot pass it.
+The plugin's hook H7 matches tool names `mcp__.*deploy.*__release`. The environment comes from the server name: `deploy-dev` is allowed, `deploy-test` and `deploy-staging` require the current threat check and then ask the user, `deploy-prod` is denied unless the `review` and `release` gates are approved and `release/approved-changes.json` holds an entry whose `ticket` is non-empty and whose `ticket` and `version` match the call. Any other deploy server (no dev, staging or prod in its name) gets `ask`. The agent may act up to the production gate and cannot pass it.
 
 Two copy-in templates are offered when the project wants this:
 

@@ -18,6 +18,10 @@ If a test fails, fix the code, not the test.
 
 ## Conventions
 
+- Verify the one-time project theme approval after the initial frontend spec. Reuse that theme across features. Require explicit manual mockup approval from the project owner before any UX implementation, including changes to existing screens or flows. Verify the exact revision, scope and decision evidence. If missing or changed, stop and request approval.
+
+- Apply SOLID and DRY. Default to no comments except required documentation or brief explanations of non-obvious constraints. Verify the vendor’s recommended approach for the project version and cite it in the handoff.
+
 - <Naming, structure and style rules that differ from the language defaults.>
 - <Where tests live and how they are named.>
 

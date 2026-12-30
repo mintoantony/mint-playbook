@@ -19,15 +19,16 @@ const { policy } = require('../lib/cli/policy');
 const { pr } = require('../lib/cli/pr');
 const { publish } = require('../lib/cli/publish');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, release, worktrees, pr, publish };
+const COMMANDS = { 'threat-check': require('../lib/cli/threat-check').threatCheck, ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, release, worktrees, pr, publish };
 const USAGE = [
   'usage: playbook <command> [args]',
-  '  init <slug> --title <t> [--bug] [--key <issue>]   status [--json]         next [--json]',
+  '  init <slug> --title <t> --wcag off|on [--bug] [--key <issue>]   status [--json]         next [--json]',
   '  feature new <slug> --title <t> [--bug] [--key <issue>]   feature use <slug> | --none',
   '  request|approve|reopen <gate>  reject <gate> <reason...>',
   '  approve-by-policy <gate>   record-verdict <gate> --file <report> [--sha <c>] [--reviewer <n>]   (runner only)',
   '  tasks validate | coverage [--json]   waves [--next] [--limit n] [--json]   progress   proof [--red]',
   '  task start|set|add|lock-tests|check|scope|message|merge|merged ...',
+  '  threat-check test|staging --version <version> [--verify]',
   '  suite baseline|check   sync [--base <ref>]   release [--version <x.y.z>]   worktrees prune [--dry-run] [--force]',
   '  config set <key> <value>   config get [<key>]',
   '  stop [reason]   (kill switch for headless runners)',
@@ -82,10 +83,34 @@ function fault(e, io) {
   return 1;
 }
 
+async function launch(argv) {
+  const args = argv.slice(3);
+  const queued = argv[2] === 'queue' && args[0] === 'start';
+  if (argv[2] === 'init' || queued) {
+    const { parseArgs, requireRoot } = require('../lib/cli/common');
+    const { flags } = parseArgs(args);
+    const root = requireRoot(process.cwd());
+    if (!require('../lib/state').load(root)) {
+      let choice = flags.wcag;
+      if (choice === undefined) {
+        const question = 'Enable optional WCAG tests for this project? [on/off, default off]';
+        if (!process.stdin.isTTY) throw new Error(question + ' Confirm with --wcag off or --wcag on.');
+        const rl = require('node:readline/promises').createInterface({input: process.stdin, output: process.stdout});
+        try {
+          choice = (await rl.question(question + ' ')).trim().toLowerCase() || 'off';
+        } finally { rl.close(); }
+        argv = [...argv, '--wcag', choice];
+      }
+      configCmds.parseValue('wcagTests', choice);
+    }
+  }
+  return main(argv);
+}
+
 // In a headless stage the sandbox denies .playbook/, so the runner executes the command.
 if (require.main === module) {
   const dir = process.env[relay.ENV];
-  const rc = dir ? relay.send(dir, process.argv.slice(2), process.cwd(), process) : main(process.argv);
+  const rc = dir ? relay.send(dir, process.argv.slice(2), process.cwd(), process) : launch(process.argv).catch(e => fault(e, process));
   Promise.resolve(rc).then((c) => { process.exitCode = c; });
 }
 

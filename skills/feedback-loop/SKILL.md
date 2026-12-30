@@ -36,7 +36,9 @@ Every task with a `tests:` list goes red, then green, then refactor:
 
 ## 3. UI tasks
 
-Compare screenshots against the reference (a mockup, a spec image, or the previous state):
+Verify the one-time project theme approval after the initial frontend spec. Reuse that theme across features. Require explicit manual mockup approval from the project owner before any UX implementation, including changes to existing screens or flows. Verify the exact revision, scope and decision evidence. If missing or changed, stop and request approval.
+
+Compare screenshots against the approved mockup revision:
 
 1. Build the change, take a screenshot, compare it with the reference, list the differences.
 2. Fix the differences and repeat. Do 2 to 3 rounds, not more.

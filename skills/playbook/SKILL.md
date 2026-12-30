@@ -27,6 +27,33 @@ Below, `playbook.js <args>` means that command. Run it from the project root.
 - **Documents first.** Until the `tasks` gate is approved, a hook allows writes only under `docs/playbook/`. Source code waits for the build. Once a feature is done (every gate approved, every task done), or after `playbook.js feature use --none`, the hook stops gating writes; the state files, protected paths, approved documents and secrets stay guarded.
 - **Branch later.** The documents are committed on the current branch. The feature branch `playbook/<slug>` (or the name the `branchPrefix` / `branchTemplate` config gives it; `branch` in `playbook.js status --json`) is created when the build starts, after the `tasks` gate. Where a step below says `playbook/<slug>`, use that `branch`.
 
+### One-time project theme approval
+
+Immediately after the initial spec is approved, before frontend planning, screen mockups or implementation, check the project's design register for the owner's explicit approval of a UX theme. Skip this step for backend-only projects. If a frontend is introduced later, apply it at the first approved spec that includes a frontend.
+
+- If missing, present a standalone theme preview with colours, typography, spacing, controls, focus and error states. Ask the owner to approve that theme revision and wait. Spec approval alone does not approve a theme. Headless runs must pause with a QUESTION.
+- Record the owner's decision, date, preview revision and evidence link once in the project design register. Use an existing register when available. Otherwise use the initial feature's design.md under docs/playbook and link to it from future plans. Never duplicate the decision per feature or edit locked documents.
+- Reuse the approved theme across screens, features, worktrees and retries without asking again. Only an explicit change to the project theme needs a replacement decision. If a screen conflicts with the theme, revise the screen or raise the conflict.
+- Theme approval does not approve individual mockups. Check both records before UX implementation. If the same preview covers both, the owner must explicitly approve both scopes.
+
+### Mandatory manual mockup approval
+
+For every new or changed user experience, including bug fixes, copy, navigation, styling, responsive layouts, interaction states and shared components, obtain the project owner's explicit manual approval before dispatching or starting UX implementation. This applies to both clients, delegated builders, retries and unattended runs.
+
+1. Before approval, only clarify requirements and prepare, present or revise standalone mockups for review. Show affected screens, flows and relevant states. Do not edit application code or implementation tests.
+2. Ask the owner to approve the exact revision shown. Silence, a general request to build, a previous screen, plan or task approval, automated policy and passing tests never count. A prior explicit approval applies only to the same revision and scope.
+3. Use the project's design register or a durable link to the owner's decision. Include the mockup path or URL, revision, approved scope, approver and date in the handoff. Never infer or self-record approval without evidence. Respect locked documents.
+4. If evidence is missing, ambiguous or rejected, pause the affected work. In headless mode return a QUESTION for the owner. Obtain fresh approval after a design change or expanded scope. Fixing implementation drift back to the approved mockup stays within scope.
+5. Compare the result to that revision before merge. Screenshots and test results supplement the approval.
+
+Before any test or staging deployment follow ../release-gate/threat-check.md. This security check is mandatory regardless of the WCAG choice.
+
+### WCAG testing at project initialization
+
+Ask once before initializing a project, including an initial bug or tracker item. "Enable optional WCAG tests for this project? Off (default) or on?" Wait for the owner's explicit choice. Silence does not confirm the default. Pass --wcag off or --wcag on to init or the first queue start. In unattended mode pause with a QUESTION if no choice is available.
+
+For later features read playbook.js config get wcagTests. Only on enables additional WCAG test tooling, tasks, proof commands and CI checks. When off, omit those additions. Keep accessible design, existing tests, required project checks and any mandatory compliance obligations intact. Never claim a WCAG pass from a skipped check.
+
 ## 1. Start
 
 Run `playbook.js next --json` and branch on the result.
@@ -48,11 +75,11 @@ Run `playbook.js next --json` and branch on the result.
   - **slug**: 2 to 4 lowercase words joined by dashes, from the idea (`a CLI that converts CSV to JSON` → `csv-to-json-cli`).
   - **title**: the idea as a short phrase (`CSV to JSON CLI`).
 
-  Run `playbook.js init <slug> --title "<title>"`, then commit `.gitignore` if `git status --short` shows it changed (`git add .gitignore && git commit -m "chore: ignore playbook state"`). Tell the user the slug in one line and go to 2.
+  Confirm the WCAG choice above. Run `playbook.js init <slug> --title "<title>" --wcag <off|on>`, then commit `.gitignore` if `git status --short` shows it changed (`git add .gitignore && git commit -m "chore: ignore playbook state"`). Tell the user the slug in one line and go to 2.
 - **`no active feature`.** The user cleared it with `feature use --none`. With an idea in `$ARGUMENTS`, derive a slug and title (as above), run `playbook.js feature new <slug> --title "<title>"` and go to 2. With a slug, run `playbook.js feature use <slug>` and go to 2. With nothing, ask one question: continue one of the features (their slugs are the keys of `features` in `.playbook/state.json`), or build something new; then do as above.
 - **`state unreadable`.** Show the error and stop. The user fixes or removes `.playbook/state.json`.
 
-**A JIRA key.** When `$ARGUMENTS` is a JIRA issue key (`PROJ-123`: capitals, a dash, digits), the issue is the idea. If the active feature is not `done`, ask the continue-or-new question first. Then show the user this command to type at the prompt (a hook denies `queue start` to you, because it claims a tracker issue), with the plugin path and key filled in, and `--bug` added when the issue is a defect report:
+**A JIRA key.** When `$ARGUMENTS` is a JIRA issue key (`PROJ-123`: capitals, a dash, digits), the issue is the idea. If the active feature is not `done`, ask the continue-or-new question first. Then show the user this command to type at the prompt (a hook denies `queue start` to you, because it claims a tracker issue), with the plugin path and key filled in, the confirmed `--wcag off` or `--wcag on` for a new project only, and `--bug` added when the issue is a defect report:
 
 ```
 ! node "<skill base dir>/../../bin/playbook.js" queue start <KEY>
@@ -69,7 +96,7 @@ Run `playbook.js next --json`. It prints `{feature, stage, gate, action, doc, re
 | `write-intent` | Run the `mint-playbook:capture-intent` skill. |
 | `write-bug` | Run the `mint-playbook:write-bug` skill (bug lane). It writes `bug.md` and requests the `bug` gate; then the loop goes to `split-tasks`. |
 | `write-spec` | Run the `mint-playbook:write-spec` skill. |
-| `write-plan` | Run the `mint-playbook:plan-mode` skill. |
+| `write-plan` | Apply the one-time project theme approval rule first. Run the `mint-playbook:plan-mode` skill. |
 | `split-tasks` | Run the `mint-playbook:split-tasks` skill. |
 | `await-approval` | Show the approval pack and **stop** (section 3). |
 | `rework` | Rework the gate (section 4). |

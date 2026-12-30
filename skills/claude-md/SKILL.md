@@ -19,7 +19,7 @@ If it fails with a `playbook: ...` error, show the error to the user and stop; t
 
 ## 2. Commands
 
-Find the project's commands before asking. Look at `package.json` scripts, `Makefile`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `.github/workflows/`, and `README.md`. For each of `setup`, `test`, `lint`, `format`:
+Read playbook.js config get wcagTests before suggesting new checks. Include optional WCAG tooling only when on. Preserve existing test commands. Find the project's commands before asking. Look at `package.json` scripts, `Makefile`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `.github/workflows/`, and `README.md`. For each of `setup`, `test`, `lint`, `format`:
 
 - Found one: propose it in a single message with the others you found, and ask the user to confirm or correct.
 - Found none: ask for it, one command per message. The user may answer "none".

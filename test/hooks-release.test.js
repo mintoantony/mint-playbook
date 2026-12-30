@@ -25,9 +25,9 @@ const dec = (toolName, toolInput, o = {}) => guards.decideRelease({
 test('decideRelease dev allows', () => {
   assert.strictEqual(dec('mcp__deploy-dev__release', { version: '1' }).decision, 'allow');
 });
-test('decideRelease staging asks', () => {
+test('decideRelease staging requires threat checks before asking', () => {
   const r = dec('mcp__deploy_staging__release', { version: '1.2' });
-  assert.deepStrictEqual(r, { decision: 'ask', reason: 'Staging release of 1.2: confirm' });
+  assert.equal(r.decision, 'deny');
 });
 test('decideRelease unknown env asks', () => {
   const r = dec('mcp__foo__release', { version: '1' });
@@ -95,10 +95,10 @@ test('hook: prod allowed with approved ticket', () => withRepo(true, (d) => {
   const o = hook(d, 'mcp__deploy-prod__release', { version: '1.0', ticket: 'T-1' });
   assert.strictEqual(o.permissionDecision, 'allow');
 }));
-test('hook: staging asks', () => withRepo(true, (d) => {
+test('hook: staging denies missing security evidence', () => withRepo(true, (d) => {
   const o = hook(d, 'mcp__deploy-staging__release', { version: '1.0' });
-  assert.strictEqual(o.permissionDecision, 'ask');
-  assert.match(o.permissionDecisionReason, /Staging release of 1.0/);
+  assert.strictEqual(o.permissionDecision, 'deny');
+  assert.match(o.permissionDecisionReason, /threat-check/);
 }));
 test('hook: prod denied without approved-changes file', () => withRepo(true, (d) => {
   const o = hook(d, 'mcp__deploy-prod__release', { version: '1.0', ticket: 'T-1' });
@@ -193,4 +193,49 @@ test('hook: with tracker.changeStatuses set and JIRA unreachable, prod is denied
   assert.strictEqual(o.permissionDecision, 'deny');
   assert.match(o.permissionDecisionReason, /JIRA did not answer/);
   assert.ok(!o.permissionDecisionReason.includes('SECRET'));
+}));
+
+test('test and staging need fresh passing checks for this version, environment and commit', () => withRepo(true, d => {
+  const cli = (...args) => spawnSync(process.execPath, [path.join(root, 'bin/playbook.js'), ...args],
+    {cwd: d, encoding: 'utf8'});
+  const check = env => cli('threat-check', env, '--version', '1.0');
+  const deploy = (env, version = '1.0') => hook(d, 'mcp__deploy-' + env + '__release', {version}).permissionDecision;
+  assert.equal(deploy('test'), 'deny');
+  assert.equal(check('test').status, 1);
+  const script = path.join(d, 'security.cjs');
+  const report = {
+    checkedAt: new Date().toISOString(), vendor: 'pass', kev: 'pass', dependencies: 'pass',
+    regression: 'pass', tests: 3, unresolved: 0,
+  };
+  const emit = obj => fs.writeFileSync(script, 'console.log(' + JSON.stringify(JSON.stringify(obj)) + ')');
+  assert.equal(cli('config', 'set', 'threatTest', 'node security.cjs').status, 0);
+  for (const env of ['test', 'staging']) {
+    emit(report);
+    const run = check(env);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(deploy(env), 'ask');
+    assert.equal(cli('threat-check', env, '--version', '1.0', '--verify').status, 0);
+    const codex = spawnSync(process.execPath, [path.join(root, 'adapters/codex/release-gate.js')], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', cwd: d, tool_name: 'mcp__deploy-' + env + '__release',
+        tool_input: { version: '1.0' } }), encoding: 'utf8',
+    });
+    const decision = JSON.parse(codex.stdout).hookSpecificOutput;
+    assert.equal(decision.permissionDecision, 'deny');
+    assert.match(decision.permissionDecisionReason, /human confirmation/);
+    assert.equal(deploy(env, '2.0'), 'deny');
+    if (env === 'test') assert.equal(deploy('staging'), 'deny');
+  }
+  for (const patch of [{kev:'fail'}, {vendor:null}, {dependencies:'skipped'}, {regression:'fail'}, {checkedAt:'invalid'}, {tests:0}, {unresolved:1},
+    {checkedAt:'2020-01-01T00:00:00Z'}, {checkedAt:'2099-01-01T00:00:00Z'}]) {
+    emit({...report, ...patch});
+    assert.equal(check('test').status, 1);
+    assert.equal(deploy('test'), 'deny');
+  }
+  fs.writeFileSync(script, 'process.exit(1)');
+  assert.equal(check('staging').status, 1);
+  assert.equal(deploy('staging'), 'deny');
+  emit(report);
+  assert.equal(check('test').status, 0);
+  sh(d, '-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-q', '--allow-empty', '-m', 'next');
+  assert.equal(deploy('test'), 'deny');
 }));

@@ -42,7 +42,7 @@ Run `playbook.js status --json` and look at `tasks`. For each task with status `
    - Red, and `HEAD` is `<AT>`: `git reset --hard <BEFORE>`, then `playbook.js task set <id> failed --branch <branch> --sha <branch tip>`, and clean up as in step 6.
    - Red, and other commits came after `<AT>`: stop and ask the user one question: revert the task (`git revert -m 1 <AT>` for a merge commit, `git revert --no-edit <BEFORE>..<AT>` for squash or rebase) and retry it (recommended), or keep it and continue.
 2. **Alive.** Its recorded `worktree` is listed in `git worktree list --porcelain` and `git rev-list --count HEAD..<branch>` prints 1 or more. Treat it as a builder result.
-3. **Not alive** (neither of the above): run `playbook.js task set <id> todo`. If its worktree is still listed, remove it and its branch as in step 6.
+3. **Unconfirmed owner** (neither of the above): zero commits and a clean tree do not prove abandonment. Check the issue, other sessions and worktrees, including Codex. Leave the claim and worktree intact until the owner confirms the task has been abandoned. Only then run `playbook.js task set <id> todo`. If its worktree is still listed, remove it and its branch as in step 6.
 
 Alive tasks form "wave 0": set `WAVE_START` to the current `git rev-parse HEAD`, and run section 3 steps 4 to 9 for them before the first new wave.
 
@@ -61,6 +61,8 @@ Run `playbook.js waves --next --json`. It prints a JSON array of task ids whose 
 
 ### Step 2. Prepare
 
+Verify the one-time project theme approval after the initial frontend spec. Reuse that theme across features. Require explicit manual mockup approval from the project owner before any UX implementation, including changes to existing screens or flows. Verify the exact revision, scope and decision evidence. If missing or changed, stop and request approval. Apply the playbook skill's approval rule before every dispatch or retry. Pass the evidence to the builder and verifier. Leave unapproved UX tasks undispatched.
+
 Record the wave's start: `git rev-parse HEAD` (`WAVE_START`). For each task, fill the builder prompt (section 5) with:
 
 - its yaml entry from `tasks.md` (or from `extraTasks`), copied verbatim;
@@ -73,7 +75,7 @@ Record the wave's start: `git rev-parse HEAD` (`WAVE_START`). For each task, fil
 
 ### Step 3. Dispatch
 
-1. Run `playbook.js task set <id> dispatched` for every task in the wave.
+1. Run `playbook.js task set <id> dispatched` for every task in the wave. On a failed dispatch, do not launch a builder for that task. Refresh status and leave the existing owner alone.
 2. Send **one message** with one Agent call per task, all together, so the builders run in parallel:
    - `subagent_type: "mint-playbook:builder"`
    - `isolation: "worktree"`
@@ -171,6 +173,7 @@ You are building task <id> of the playbook feature "<slug>". Your working direct
 
 CLI: <CLI>    (run it as node "<CLI>" <args> from your worktree root)
 PLAYBOOK_PORT_OFFSET: <n>
+UX approval: <approved mockup revision, scope and owner decision link, or no UX impact>. Stop on missing approval or unexpected UX work.
 Bootstrap folder (T0 only): <absolute path of docs/playbook/<slug>/bootstrap/, or "n/a">
 Clean code: <absolute path of <skill base dir>/../clean-code/SKILL.md>    (read it before you write code; use build mode)
 
@@ -193,7 +196,7 @@ Clean code: <absolute path of <skill base dir>/../clean-code/SKILL.md>    (read 
 a. node "<CLI>" task start <id>
 b. Run the setup command (node "<CLI>" config get setup; null means none).
 c. Tests first, then code. Edit only files matching owns; append to shared files, never rewrite them. For kind: bugfix (and every task of a bug-lane feature), commit the failing test first, lock it with node "<CLI>" task lock-tests <path>, and record it with node "<CLI>" proof --red before the fix; without that red run the task cannot pass task check or be marked done.
-c2. Clean code: write the code following the clean-code skill (build mode) and SOLID with judgment. Once the tests pass, read your own diff, fix what the skill finds inside owns in small steps (proof after each), and list problems outside your task as follow-ups.
+c2. Clean code: write the code following the clean-code skill (build mode) including minimal comments, vendor guidance, SOLID and DRY. Once the tests pass, read your own diff, fix what the skill finds inside owns in small steps (proof after each), and list problems outside your task as follow-ups.
 d. Run the format command (node "<CLI>" config get format) on the files you changed, then the proof: PLAYBOOK_PORT_OFFSET=<n> node "<CLI>" proof. Fix the code until it passes.
 e. Commit only the files you changed inside owns and shared: git add -- <those paths>, then git commit -m "<message>" with exactly the message node "<CLI>" task message <id> prints, for every commit of the task (add --allow-empty when nothing changed; there must be a commit). Never git add -A. Never pass --no-verify; a failing commit hook is fixed or reported.
 f. Report your branch, worktree path, commit SHA and the pasted proof output, in your report format.
