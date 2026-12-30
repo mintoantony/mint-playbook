@@ -27,6 +27,25 @@ Below, `playbook.js <args>` means that command. Run it from the project root.
 - **Documents first.** Until the `tasks` gate is approved, a hook allows writes only under `docs/playbook/`. Source code waits for the build. Once a feature is done (every gate approved, every task done), or after `playbook.js feature use --none`, the hook stops gating writes; the state files, protected paths, approved documents and secrets stay guarded.
 - **Branch later.** The documents are committed on the current branch. The feature branch `playbook/<slug>` (or the name the `branchPrefix` / `branchTemplate` config gives it; `branch` in `playbook.js status --json`) is created when the build starts, after the `tasks` gate. Where a step below says `playbook/<slug>`, use that `branch`.
 
+### One-time project theme approval
+
+Immediately after the initial spec is approved, before frontend planning, screen mockups or implementation, check the project's design register for the owner's explicit approval of a UX theme. Skip this step for backend-only projects. If a frontend is introduced later, apply it at the first approved spec that includes a frontend.
+
+- If missing, present a standalone theme preview with colours, typography, spacing, controls, focus and error states. Ask the owner to approve that theme revision and wait. Spec approval alone does not approve a theme. Headless runs must pause with a QUESTION.
+- Record the owner's decision, date, preview revision and evidence link once in the project design register. Use an existing register when available. Otherwise use the initial feature's design.md under docs/playbook and link to it from future plans. Never duplicate the decision per feature or edit locked documents.
+- Reuse the approved theme across screens, features, worktrees and retries without asking again. Only an explicit change to the project theme needs a replacement decision. If a screen conflicts with the theme, revise the screen or raise the conflict.
+- Theme approval does not approve individual mockups. Check both records before UX implementation. If the same preview covers both, the owner must explicitly approve both scopes.
+
+### Mandatory manual mockup approval
+
+For every new or changed user experience, including bug fixes, copy, navigation, styling, responsive layouts, interaction states and shared components, obtain the project owner's explicit manual approval before dispatching or starting UX implementation. This applies to both clients, delegated builders, retries and unattended runs.
+
+1. Before approval, only clarify requirements and prepare, present or revise standalone mockups for review. Show affected screens, flows and relevant states. Do not edit application code or implementation tests.
+2. Ask the owner to approve the exact revision shown. Silence, a general request to build, a previous screen, plan or task approval, automated policy and passing tests never count. A prior explicit approval applies only to the same revision and scope.
+3. Use the project's design register or a durable link to the owner's decision. Include the mockup path or URL, revision, approved scope, approver and date in the handoff. Never infer or self-record approval without evidence. Respect locked documents.
+4. If evidence is missing, ambiguous or rejected, pause the affected work. In headless mode return a QUESTION for the owner. Obtain fresh approval after a design change or expanded scope. Fixing implementation drift back to the approved mockup stays within scope.
+5. Compare the result to that revision before merge. Screenshots and test results supplement the approval.
+
 ## 1. Start
 
 Run `playbook.js next --json` and branch on the result.
@@ -69,7 +88,7 @@ Run `playbook.js next --json`. It prints `{feature, stage, gate, action, doc, re
 | `write-intent` | Run the `mint-playbook:capture-intent` skill. |
 | `write-bug` | Run the `mint-playbook:write-bug` skill (bug lane). It writes `bug.md` and requests the `bug` gate; then the loop goes to `split-tasks`. |
 | `write-spec` | Run the `mint-playbook:write-spec` skill. |
-| `write-plan` | Run the `mint-playbook:plan-mode` skill. |
+| `write-plan` | Apply the one-time project theme approval rule first. Run the `mint-playbook:plan-mode` skill. |
 | `split-tasks` | Run the `mint-playbook:split-tasks` skill. |
 | `await-approval` | Show the approval pack and **stop** (section 3). |
 | `rework` | Rework the gate (section 4). |

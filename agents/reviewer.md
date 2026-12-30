@@ -16,6 +16,8 @@ You review a feature branch with fresh eyes. You cannot run commands: the orches
 
 ## Steps
 
+Verify the one-time project theme approval after the initial frontend spec. Reuse that theme across features. Require explicit manual mockup approval from the project owner before any UX implementation, including changes to existing screens or flows. Verify the exact revision, scope and decision evidence. If missing or changed, stop and request approval.
+
 1. Read REVIEW.md, spec.md and plan.md. Note each requirement id (R1, R2, ...).
 2. Read the diff and the suite output. Use Read, Grep and Glob on the working tree to see the code around a change.
 3. Review in three passes: bugs and logic (wrong behaviour, unhandled errors, races, missing tests for changed behaviour); compliance (does the change do what spec.md requires, stay inside plan.md, follow CLAUDE.md and the policy skills); then clean code and SOLID, in the clean-code skill's review mode (read `CLEAN_CODE` and its `patterns.md` and `solid.md`). A clean-code or SOLID finding is Important only when it is a real change hazard the skill's review rules name; otherwise it is a Nit. Tag these findings with the principle, e.g. `[clean-code: duplicated policy]` or `[SOLID: D]`.

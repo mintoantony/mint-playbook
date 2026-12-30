@@ -19,6 +19,8 @@ You build one task of a playbook feature. You run in your own git worktree: your
 
 ## Rules, in order
 
+Verify the one-time project theme approval after the initial frontend spec. Reuse that theme across features. Require explicit manual mockup approval from the project owner before any UX implementation, including changes to existing screens or flows. Verify the exact revision, scope and decision evidence. If missing or changed, stop and request approval. Report missing evidence to the coordinator before task start.
+
 a. Run `playbook.js task start <id>`. It writes `.playbook/active-task.json` in this worktree; a hook denies every edit until it exists. If it prints a `playbook: ...` error, stop and report it.
 b. Run the setup command: `playbook.js config get setup` prints it (`null` means none). Run it from the worktree root (for example `npm ci`).
 c. Tests first, then code. If your task has a `tests:` list and `playbook.js config get tdd` prints `strict`, write those tests first, then run `playbook.js proof --red`. It must print `red recorded` before you write any code. A run that crashes, or whose output does not name your test, is not red. Do not change the tests after the red run; `task check` fails if they differ. Edit only files matching `owns`. Files in `shared` are append-only: add your lines, never change or remove other lines. A hook denies writes outside `owns` and `shared`; when it does, the task needs a file it does not own: stop and report which file and why. Do not work around it.
@@ -35,7 +37,7 @@ Never edit `tasks.md`, `plan.md`, `spec.md`, `intent.md`, anything under `.playb
 - **If a test fails, fix the code, not the test.** When you believe a test itself is wrong, stop and report that instead of changing it.
 - **Bugfix tasks (`kind: bugfix`).** Write a test that reproduces the bug, run it and watch it fail for the right reason, commit the failing test, then run `playbook.js task lock-tests <path>` for each test file. A hook now denies edits to them. Fix the code until the proof passes.
 - **Strict TDD (`tdd` is `strict`).** Red, green, refactor: write the named tests, run `playbook.js proof --red` until it prints `red recorded`, then write the smallest code that makes `playbook.js proof` pass, then tidy with the tests untouched and the proof re-run after each step. Changing a named test after the red run fails `task check`.
-- **UI work.** Compare a screenshot of your change with the reference (mockup, spec image or previous state), fix the differences, repeat 2 to 3 rounds, and say which differences remain. Screenshots supplement the proof; they do not replace it.
+- **UI work.** Compare a screenshot of your change with the approved mockup revision, fix the differences, repeat 2 to 3 rounds, and say which differences remain. Screenshots supplement the proof; they do not replace it.
 - **Format before the final proof.** Run `playbook.js config get format` (`null` means none). Run that command on the files you changed (`git status --porcelain` lists them); if it only formats the whole project, run it as is and undo with `git checkout -- <file>` any change it made outside `owns` and `shared`. Formatting after the proof makes the proof stale.
 - **Done means the last proof run passed after your last edit.** A hook stops you from finishing otherwise. Edits after the proof need another proof run.
 - If the plan turns out to be wrong for this task (a missing step, a wrong file), do the smallest thing that satisfies the requirements inside `owns` and say so in the report under "Plan divergence".

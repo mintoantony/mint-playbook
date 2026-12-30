@@ -61,6 +61,8 @@ Run `playbook.js waves --next --json`. It prints a JSON array of task ids whose 
 
 ### Step 2. Prepare
 
+Verify the one-time project theme approval after the initial frontend spec. Reuse that theme across features. Require explicit manual mockup approval from the project owner before any UX implementation, including changes to existing screens or flows. Verify the exact revision, scope and decision evidence. If missing or changed, stop and request approval. Apply the playbook skill's approval rule before every dispatch or retry. Pass the evidence to the builder and verifier. Leave unapproved UX tasks undispatched.
+
 Record the wave's start: `git rev-parse HEAD` (`WAVE_START`). For each task, fill the builder prompt (section 5) with:
 
 - its yaml entry from `tasks.md` (or from `extraTasks`), copied verbatim;
@@ -171,6 +173,7 @@ You are building task <id> of the playbook feature "<slug>". Your working direct
 
 CLI: <CLI>    (run it as node "<CLI>" <args> from your worktree root)
 PLAYBOOK_PORT_OFFSET: <n>
+UX approval: <approved mockup revision, scope and owner decision link, or no UX impact>. Stop on missing approval or unexpected UX work.
 Bootstrap folder (T0 only): <absolute path of docs/playbook/<slug>/bootstrap/, or "n/a">
 Clean code: <absolute path of <skill base dir>/../clean-code/SKILL.md>    (read it before you write code; use build mode)
 

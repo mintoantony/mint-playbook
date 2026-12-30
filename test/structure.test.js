@@ -596,3 +596,30 @@ test('Claude and Codex share comment, vendor, SOLID and DRY rules', () => {
     assert.match(template, /vendor/i);
   }
 });
+
+test('manual mockup approval precedes UX dispatch and reaches every implementation path', () => {
+  const rule = read('skills/playbook/SKILL.md');
+  for (const phrase of ['manual mockup approval', 'exact revision', 'Silence', 'fresh approval']) {
+    assert.ok(rule.includes(phrase), phrase);
+  }
+  const run = read('skills/run-tasks/SKILL.md');
+  assert.ok(run.indexOf('manual mockup approval') >= 0 && run.indexOf('manual mockup approval') < run.indexOf('task set <id> dispatched'));
+  for (const file of ['agents/builder.md', 'agents/planner.md', 'agents/reviewer.md', 'agents/verifier.md',
+    'skills/feedback-loop/SKILL.md', 'skills/clean-code/SKILL.md', 'adapters/codex/mint-playbook/SKILL.md',
+    'skills/claude-md/templates/CLAUDE.md', 'skills/claude-md/templates/REVIEW.md', 'lib/cli/run.js']) {
+    assert.match(read(file), /manual mockup approval/i, file);
+  }
+  assert.doesNotMatch(read('agents/builder.md') + read('skills/feedback-loop/SKILL.md'), /spec image,? or (the )?previous state/);
+});
+
+test('frontend planning requires a project theme once and keeps screen decisions separate', () => {
+  const rule = read('skills/playbook/SKILL.md');
+  assert.match(rule, /Immediately after the initial spec is approved/);
+  assert.match(rule, /backend-only projects/);
+  assert.match(rule, /without asking again/);
+  assert.match(rule, /Theme approval does not approve individual mockups/);
+  for (const file of ['skills/plan-mode/SKILL.md', 'skills/run-tasks/SKILL.md', 'agents/builder.md',
+    'adapters/codex/mint-playbook/SKILL.md', 'lib/cli/run.js', 'skills/claude-md/templates/CLAUDE.md']) {
+    assert.match(read(file), /one-time project theme approval/i, file);
+  }
+});
