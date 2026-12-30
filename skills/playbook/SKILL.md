@@ -46,6 +46,8 @@ For every new or changed user experience, including bug fixes, copy, navigation,
 4. If evidence is missing, ambiguous or rejected, pause the affected work. In headless mode return a QUESTION for the owner. Obtain fresh approval after a design change or expanded scope. Fixing implementation drift back to the approved mockup stays within scope.
 5. Compare the result to that revision before merge. Screenshots and test results supplement the approval.
 
+Before any test or staging deployment follow ../release-gate/threat-check.md. This security check is mandatory regardless of the WCAG choice.
+
 ### WCAG testing at project initialization
 
 Ask once before initializing a project, including an initial bug or tracker item. "Enable optional WCAG tests for this project? Off (default) or on?" Wait for the owner's explicit choice. Silence does not confirm the default. Pass --wcag off or --wcag on to init or the first queue start. In unattended mode pause with a QUESTION if no choice is available.

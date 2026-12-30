@@ -30,3 +30,19 @@ The lock serializes competing task starts and prevents redispatch of active task
     node --test --test-name-pattern="Claude and Codex" test/tasks.test.js
 
 Run that command from the Mint Playbook checkout. It races two real CLI processes on disposable Git worktrees and verifies that inspection from both roots agrees. It does not run either AI client.
+
+## Deployment guard
+
+For a trusted checkout, add the following to your Codex configuration, replacing the path with your absolute checkout path. Review and trust the hook in Codex before use. This is an example for Windows.
+
+```toml
+[[hooks.PreToolUse]]
+matcher = "^mcp__.*deploy.*__release$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = 'node "C:/path/to/mint-playbook/adapters/codex/release-gate.js"'
+timeout = 10
+```
+
+Both clients use the [same security command and evidence](../../skills/release-gate/threat-check.md). Claude asks for confirmation after the security check. Codex blocks the call at that point for handoff because its hook cannot safely return Claude's ask decision. This hook covers matching model-initiated MCP tools only. Configure the same check in deployment pipelines.

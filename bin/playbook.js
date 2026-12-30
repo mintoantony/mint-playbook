@@ -19,7 +19,7 @@ const { policy } = require('../lib/cli/policy');
 const { pr } = require('../lib/cli/pr');
 const { publish } = require('../lib/cli/publish');
 
-const COMMANDS = { ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, release, worktrees, pr, publish };
+const COMMANDS = { 'threat-check': require('../lib/cli/threat-check').threatCheck, ...feature, ...gates, ...taskCmds, suite: suiteCmds.suite, ...configCmds, risk, policy, evidence, preflight, metrics, run, resume, tracker, queue, deps, sync, release, worktrees, pr, publish };
 const USAGE = [
   'usage: playbook <command> [args]',
   '  init <slug> --title <t> --wcag off|on [--bug] [--key <issue>]   status [--json]         next [--json]',
@@ -28,6 +28,7 @@ const USAGE = [
   '  approve-by-policy <gate>   record-verdict <gate> --file <report> [--sha <c>] [--reviewer <n>]   (runner only)',
   '  tasks validate | coverage [--json]   waves [--next] [--limit n] [--json]   progress   proof [--red]',
   '  task start|set|add|lock-tests|check|scope|message|merge|merged ...',
+  '  threat-check test|staging --version <version> [--verify]',
   '  suite baseline|check   sync [--base <ref>]   release [--version <x.y.z>]   worktrees prune [--dry-run] [--force]',
   '  config set <key> <value>   config get [<key>]',
   '  stop [reason]   (kill switch for headless runners)',

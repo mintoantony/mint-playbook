@@ -15,6 +15,8 @@ Before implementation or review, read skills/clean-code/SKILL.md under the repor
 
 At project initialization ask the owner once whether to enable optional WCAG tests (off by default). Wait for confirmation and pass the choice to the coordinator. For existing projects use the reported wcagTests value. Add optional checks only when on. Preserve existing requirements and tests.
 
+Before any test or staging handoff, read skills/release-gate/threat-check.md under the engine root. Run threat-check and verify the candidate using the shared CLI. Stop on missing configuration, missing or stale source data, failure or a candidate mismatch. Hand off for human confirmation. Do not deploy from Codex or bypass the hook through shell commands.
+
 ## Concurrent work
 
 - Claude is the coordinator in mixed sessions. For unassigned work, provide read-only analysis, review or test planning. Do not take over a live worktree or reset anyone's status. A clean checkout or zero commits is not evidence of abandonment.
