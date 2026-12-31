@@ -1133,9 +1133,11 @@ restored at the start of the next. The cache is the simplest store that keeps ev
 feature in flight needs. A state branch would put the playbook state in git history, and
 rebuilding from the tracker would lose work in progress. The limits:
 
-- GitHub evicts a cache not used for 7 days, and the oldest when a repository passes 10 GB. A
+- **Cache eviction can lose unfinished work.** Inactivity or storage pressure can evict state. A
   lost cache starts from a fresh checkout and an empty state. Pushed branches and PRs survive, but
-  a feature still in flight is lost and its queue item stays `in-progress` for a person.
+  a feature still in flight can be lost with its queue item still marked `in-progress`. Check the
+  issue owner, active runs, branches and PRs before requeueing. Recover pushed work first and
+  repeat missing approvals. A failed claim stops publication but work may already have started.
 - `.playbook/STOP`, `resume` and gate decisions live in that cache, out of a person's reach. To
   answer a parked feature, run the workflow by hand with the `feature` and `answer` inputs: the
   run starts with `resume --feature <slug> <answer>`. A gate the policy does not approve parks
@@ -1158,7 +1160,13 @@ rebuilding from the tracker would lose work in progress. The limits:
    publish pushes agent-written branches with it, and a workflow file pushed that way would run
    with the repository's secrets. publish refuses control paths as well, but the token is the
    boundary.
-5. Pin `PLUGIN_REF` in the workflow to a mint-playbook tag or commit SHA. The publish job runs
+   **Same-repository PRs can expose secrets even without workflow edits.** A publish token can
+   trigger existing PR workflows that run agent-written tests, build scripts or install hooks.
+   Keep those jobs read-only and free of secrets. Put privileged jobs behind a GitHub environment
+   with required reviewers and keep its credentials there. Review the exact commit before approval.
+5. From the playbook checkout run
+   `node skills/claude-md/scripts/install-runner.js <target-repository> <reviewed-full-commit-SHA>`.
+   For an existing workflow, set `PLUGIN_REF` manually to that quoted SHA. The publish job runs
    that plugin code with the write token, so `master` means trusting every future commit.
 6. Add any other config the project needs (`test`, `setup`, `protected`, ...) in the
    "Prepare the checkout" step, where the first run creates the state. It also sets

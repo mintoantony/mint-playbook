@@ -559,7 +559,9 @@ test('publish makes the planned queue claims and questions through the tracker',
   try {
     const seen = [];
     const tracker = { name: 'github', queue: { claim: (k, by) => { seen.push(['claim', k, by]); return k === '12'; }, ask: (k, q) => seen.push(['ask', k, q]) } };
-    const r = publish(s, stubGh(s.sha), { queue: [{ claim: '12', runner: 'r 1' }, { claim: '13', runner: 'r1' }, { ask: '14', question: 'Which one?' }] }, { tracker });
+    const gh = stubGh(s.sha);
+    const r = publish(s, gh, { pr: [{ slug: 'x', sha: s.sha, merge: { number: 9, strategy: 'merge', tier: 'L0' } }], queue: [{ claim: '12', runner: 'r 1' }, { claim: '13', runner: 'r1' }, { ask: '13', question: 'Lost?' }, { ask: '14', question: 'Which one?' }] }, { tracker });
+    assert.deepStrictEqual(gh.calls, []);
     assert.deepStrictEqual(seen, [['claim', '12', 'r-1'], ['claim', '13', 'r1'], ['ask', '14', 'Which one?']]);
     assert.strictEqual(r.rc, 1, 'a lost claim is reported');
     assert.match(r.out, /queue 13: another runner holds it/);
@@ -684,6 +686,12 @@ test('publish --state unpacks only plain files under .playbook/ and docs/playboo
     assert.strictEqual(fs.readFileSync(path.join(s.d, 'docs', 'playbook', 'x', 'note.md'), 'utf8'), 'n');
     assert.strictEqual(fs.readFileSync(path.join(s.d, ...long.split('/')), 'utf8'), 'long');
     const marker = { name: '.playbook/marker', data: 'm' };
+    for (const data of ['18 path=../escape\n', '99 path=x\n', '10 size=0\n', '10 path=x\n10 path=y\n']) {
+      const r = run([marker, { name: 'PaxHeaders/a', type: 'x', data }, { name: '.playbook/a', data: 'bad' }]);
+      assert.strictEqual(r.rc, 1, data);
+      assert.match(r.out, /outside|pax/);
+      assert.ok(!fs.existsSync(path.join(s.d, '.playbook', 'marker')));
+    }
     for (const [bad, why] of [
       [{ name: '.playbook/link', type: '2', link: '/etc/passwd' }, /not a plain file or directory \(type 2\)/],
       [{ name: '.playbook/hard', type: '1', link: 'README.md' }, /type 1/],
