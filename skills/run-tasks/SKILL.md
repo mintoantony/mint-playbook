@@ -77,6 +77,7 @@ Record the wave's start: `git rev-parse HEAD` (`WAVE_START`). For each task, fil
 
 ### Step 3. Dispatch
 
+0. When `playbook.js config get tracker` prints a tracker (not `null` or `none`), run `playbook.js tracker sync`, so every task has an issue that can show its progress. A failure is recorded and never stops the wave.
 1. Run `playbook.js task set <id> dispatched` for every task in the wave. On a failed dispatch, do not launch a builder for that task. Refresh status and leave the existing owner alone.
 2. Send **one message** with one Agent call per task, all together, so the builders run in parallel:
    - `subagent_type: "mint-playbook:builder"`

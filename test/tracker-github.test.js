@@ -192,3 +192,136 @@ test('github: an epic is never adopted by title, so features with the same title
   assert.deepStrictEqual(github({}, { exec: gh.exec }).createEpic({ title: 'Import', body: 'new' }), { key: '101', url: 'https://github.com/o/r/issues/101' });
   assert.ok(!gh.cmds().some((c) => c.startsWith('issue list')));
 });
+
+// A feature with tasks T1 and T2 (T2 waits for T1), for the progress tests.
+const TASKS = [
+  '# Tasks', '', '```yaml',
+  '- id: T1', '  title: Parser', '  covers: [R1]', '  depends_on: []', '  owns: [src/a.js]', '  proof: node -e 0', '  kind: task',
+  '- id: T2', '  title: Report', '  covers: [R1]', '  depends_on: [T1]', '  owns: [src/b.js]', '  proof: node -e 0', '  kind: task',
+  '```', '',
+].join('\n');
+
+function mapped(s, items) {
+  s.cli(undefined, 'init', 'x', '--title', 'Import');
+  s.write('tasks.md', TASKS);
+  const file = path.join(s.d, '.playbook', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  st.features.x.tasks = { T1: { status: 'todo', attempts: 0 }, T2: { status: 'todo', attempts: 0 } };
+  fs.writeFileSync(file, JSON.stringify(st));
+  if (items) fs.writeFileSync(tr.mapFile(s.d), JSON.stringify({ features: { x: { items } }, pending: [] }));
+}
+const label = (n, on, ...off) => `issue edit ${n}${on ? ` --add-label ${on}` : ''}${off.map((l) => ` --remove-label ${l}`).join('')}`;
+
+test('github progress: a task shows as a label from dispatch to done, and a blocked one says why', () => {
+  const s = setup();
+  try {
+    mapped(s, { epic: { key: '100' }, 'task:T1': { key: '105' }, 'task:T2': { key: '106' } });
+    const gh = stubGh();
+    const a = github({}, { exec: gh.exec });
+    const run = (...argv) => { const n = gh.calls.length; const r = s.cli(a, ...argv); assert.strictEqual(r.code, 0, r.err); assert.strictEqual(r.err, ''); return gh.calls.slice(n); };
+    assert.deepStrictEqual(run('task', 'set', 'T1', 'dispatched'), [[label(105, 'in progress', 'in review', 'blocked'), undefined]]);
+    assert.deepStrictEqual(run('task', 'set', 'T1', 'in-progress'), [], 'dispatched and in-progress look the same');
+    assert.deepStrictEqual(run('task', 'set', 'T1', 'failed'), [
+      [label(105, 'blocked', 'in progress', 'in review'), undefined],
+      ['issue comment 105 --body-file -', 'The last attempt at this task failed.'],
+    ]);
+    assert.deepStrictEqual(run('task', 'set', 'T2', 'blocked'), [
+      [label(106, 'blocked', 'in progress', 'in review'), undefined],
+      ['issue comment 106 --body-file -', 'Waiting for T1.'],
+    ]);
+    assert.deepStrictEqual(run('task', 'set', 'T2', 'blocked'), [], 'no second comment for the same status');
+    assert.strictEqual(run('task', 'set', 'T2', 'blocked', 'the', 'owner', 'decides')[1][1], 'the owner decides');
+    assert.deepStrictEqual(run('task', 'set', 'T2', 'todo'), [[label(106, null, 'in progress', 'in review', 'blocked'), undefined]]);
+    assert.deepStrictEqual(run('task', 'set', 'T1', 'done').map((c) => c[0]), [
+      'issue comment 105 --body-file -', 'issue close 105', label(105, null, 'in progress', 'in review', 'blocked'),
+    ]);
+    assert.deepStrictEqual(run('task', 'set', 'T1', 'todo').map((c) => c[0]), ['issue reopen 105', label(105, null, 'in progress', 'in review', 'blocked')]);
+  } finally { s.done(); }
+});
+
+test('github progress: start and a passed check in a worktree; a failed check changes nothing', () => {
+  const s = setup();
+  const wt = path.join(s.d, '.claude', 'worktrees', 'a');
+  try {
+    mapped(s, { epic: { key: '100' }, 'task:T1': { key: '105' } });
+    execFileSync('git', ['worktree', 'add', '-q', '-b', 't1', wt], { cwd: s.d, stdio: 'ignore' });
+    const gh = stubGh();
+    const a = github({}, { exec: gh.exec });
+    const io = { stdout: { write() {} }, stderr: { write() {} } };
+    const at = (...argv) => main(['node', 'playbook', ...argv], { cwd: wt, tracker: a, ...io });
+    assert.strictEqual(at('task', 'start', 'T1'), 0);
+    assert.deepStrictEqual(gh.cmds(), [label(105, 'in progress', 'in review', 'blocked')]);
+    assert.strictEqual(s.cli(a, 'task', 'check', 'T1').code, 1, 'no proof yet');
+    assert.strictEqual(gh.calls.length, 1);
+    assert.strictEqual(at('proof'), 0);
+    const r = s.cli(a, 'task', 'check', 'T1');
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(gh.cmds().at(-1), label(105, 'in review', 'in progress', 'blocked'));
+  } finally { s.done(); }
+});
+
+test('github progress: missing labels are created once; own names; unmapped tasks and an outage never stop a task', () => {
+  const s = setup();
+  try {
+    mapped(s, { epic: { key: '100' }, 'task:T1': { key: '105' } });
+    let known = false;
+    const gh = stubGh();
+    const exec = (args, input) => {
+      if (args[0] === 'label') known = true;
+      const out = gh.exec(args, input);
+      if (args[1] === 'edit' && !known) throw new Error("gh issue edit: failed to update: 'doing' not found");
+      return out;
+    };
+    const a = github({ inProgress: 'doing' }, { exec });
+    const r = s.cli(a, 'task', 'set', 'T1', 'dispatched');
+    assert.strictEqual(r.err, '');
+    const edit = label(105, 'doing', 'in review', 'blocked');
+    assert.deepStrictEqual(gh.cmds(), [edit, 'label create doing --color fbca04', 'label create in review --color 1d76db', 'label create blocked --color d93f0b', edit]);
+    const before = gh.calls.length;
+    assert.strictEqual(s.cli(a, 'task', 'set', 'T2', 'dispatched').code, 0);
+    assert.strictEqual(gh.calls.length, before, 'T2 has no issue');
+    const down = github({}, { exec: () => { throw new Error('gh issue edit: HTTP 503'); } });
+    const r2 = s.cli(down, 'task', 'set', 'T1', 'failed');
+    assert.strictEqual(r2.code, 0);
+    assert.match(r2.err, /tracker progress:blocked failed .*HTTP 503/);
+  } finally { s.done(); }
+});
+
+test('github adopt: hand-made sub-issues become the tasks\' issues, so sync creates only what is missing', () => {
+  const s = setup();
+  try {
+    mapped(s);
+    s.write('spec.md', '- **R1** — import\n');
+    const gh = stubGh();
+    const sub = (number, title) => ({ number, title, html_url: `https://github.com/o/r/issues/${number}` });
+    let subs = [[sub(11, 'T1 Parser'), sub(12, 'T10 Other')], [sub(13, 'Follow-ups')]];
+    const exec = (args, input) => {
+      if (args[0] === 'api' && args[1] === 'repos/o/r/issues/10') return JSON.stringify(sub(10, 'Overview'));
+      if (args.includes('--slurp')) return JSON.stringify(subs);
+      return gh.exec(args, input);
+    };
+    const a = github({ repo: 'o/r' }, { exec });
+    const dry = s.cli(a, 'tracker', 'adopt', '#10', '--dry-run');
+    assert.strictEqual(dry.out, 'x: would adopt 1 task issue(s) under 10\n  T1: 11\n  no issue yet, tracker sync creates them: T2\n', dry.err);
+    assert.deepStrictEqual(tr.readMap(s.d).features, {});
+    assert.strictEqual(s.cli(a, 'tracker', 'adopt', '10').code, 0);
+    assert.deepStrictEqual(tr.readMap(s.d).features.x.items, {
+      epic: { key: '10', url: 'https://github.com/o/r/issues/10' }, 'task:T1': { key: '11', url: 'https://github.com/o/r/issues/11' },
+    });
+    assert.strictEqual(gh.calls.length, 0, 'adopt writes nothing to GitHub');
+    s.cli(undefined, 'config', 'set', 'tracker.requirements', 'false');
+    s.cli(a, 'tracker', 'sync');
+    assert.deepStrictEqual(gh.cmds().filter((c) => c.startsWith('issue create')), ['issue create --repo o/r --title T2: Report --body-file - --label playbook --label task']);
+    fs.rmSync(tr.mapFile(s.d));
+    s.cli(a, 'tracker', 'adopt', '10');
+    s.cli(a, 'task', 'set', 'T2', 'done');
+    assert.strictEqual(s.cli(a, 'tracker', 'sync').out, 'x: tracker is up to date\n', 'no open issue for a finished task');
+    assert.match(s.cli(a, 'tracker', 'adopt', '99').err, /already has the epic 10/);
+    // Two issues that fit one task: a person must choose.
+    fs.rmSync(tr.mapFile(s.d));
+    subs = [[sub(11, 'T1 Parser'), sub(14, 'T1: Parser again')]];
+    assert.match(s.cli(a, 'tracker', 'adopt', '10').out, /T1: skipped, more than one issue fits \(11, 14\)/);
+    assert.strictEqual(s.cli(a, 'tracker', 'adopt', 'x').code, 1);
+    assert.match(s.cli(tr.none, 'tracker', 'adopt', '10').err, /tracker none cannot adopt/);
+  } finally { s.done(); }
+});
