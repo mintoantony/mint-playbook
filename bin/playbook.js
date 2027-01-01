@@ -40,7 +40,7 @@ const USAGE = [
   '  run [--once|--loop] [--max-cost <usd>] [--settings <file>] [--no-publish]   resume [--done] <answer...>   queue [list]',
   '  publish   (GitHub Actions: the writes a run --no-publish left, re-checked)',
   '  queue add --title <t> --kind <kind> [--tier L0-L3] [--human] [--body-file <f>]   deps [--queue]',
-  '  tracker sync [--dry-run] | tracker pending | tracker pr <url>',
+  '  tracker sync [--dry-run] | tracker adopt <issue> [--dry-run] | tracker pending | tracker pr <url>',
   '  pr body | pr title | pr checks [--wait <min>] [--add] [--json] | pr comments [--add] [--json]',
   '  (all but init/feature accept --feature <slug>)',
 ].join('\n') + '\n';

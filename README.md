@@ -783,7 +783,27 @@ behind it: GitHub (#4), JIRA (#5), GitLab (#60), Azure DevOps Boards (#62), Line
   - each requirement and each task becomes an issue labelled `playbook` plus `req` or `task`.
     Its body says `Part of #<parent>`, and it is added to the parent as a sub-issue;
   - gate requests, approvals, rejections, reopens and the release are commented on the parent
-    issue, and a task that is done gets a comment and is closed.
+    issue, and a task that is done gets a comment and is closed;
+  - a task's issue shows its progress as a label, so the issue list shows what is being built:
+
+    | Label | When |
+    |---|---|
+    | `in progress` | the task is dispatched or started |
+    | `in review` | `task check` passed and the task is not merged yet |
+    | `blocked` | the task failed or is blocked; a comment says why |
+    | none | nobody is working on it, or it is done |
+
+    `task set <id> blocked <reason...>` gives the reason for the comment. Without one, it names the
+    tasks it waits for. Comments are as public as the repository. Rename the labels with
+    `tracker.inProgress`, `tracker.inReview` and `tracker.blocked`. A task that goes back from
+    done is reopened.
+  - **Issues you already have.** `tracker adopt <n>` takes issue `<n>` as the feature's parent issue
+    and maps each of its sub-issues whose title starts with a task id (`T1 ...` or `T1: ...`) to that
+    task, so `tracker sync` does not create them again. Run it before the first `tracker sync`, with
+    `--dry-run` to look first. It changes nothing on GitHub. Two issues that fit one task are skipped.
+    `tracker sync` creates no issue for a task that is already done.
+  - `config set tracker.requirements false` creates issues for the feature and its tasks only.
+    This works for every tracker.
 
   If `gh` is missing or logged out, every call fails with a clear message and goes to
   `tracker pending`. The playbook carries on.
